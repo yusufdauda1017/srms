@@ -1,27 +1,329 @@
-# IHMS — Integrated Hospital Management System
+# Student Records Management System (SRMS)
 
-> **A scalable, AI-powered hospital management platform built for the Nigerian healthcare market.**
+🎓 A comprehensive, multi-tenant educational platform for managing student enrollment, academic records, and institutional operations.
 
-[![Laravel](https://img.shields.io/badge/Laravel-12-FF2D20?logo=laravel&logoColor=white)](https://laravel.com)
-[![React](https://img.shields.io/badge/React-19.2-61DAFB?logo=react&logoColor=black)](https://react.dev)
-[![Inertia.js](https://img.shields.io/badge/Inertia.js-2.x-9553E9)](https://inertiajs.com)
-[![TailwindCSS](https://img.shields.io/badge/TailwindCSS-4.1-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com)
-[![License](https://img.shields.io/badge/License-Proprietary-red)](#license)
+> **Built with NestJS + React + TypeScript for scalability and reliability**
+
+[![NestJS](https://img.shields.io/badge/NestJS-10.x-E0234E?logo=nestjs&logoColor=white)](https://nestjs.com/)
+[![Node.js](https://img.shields.io/badge/Node.js-20.x-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![React](https://img.shields.io/badge/React-18.x-61DAFB?logo=react&logoColor=black)](https://react.dev)
+[![Vite](https://img.shields.io/badge/Vite-5.x-646CFF?logo=vite&logoColor=white)](https://vitejs.dev/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16.x-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![License](https://img.shields.io/badge/License-MIT-green)](#license)
+
+## 🌟 Features
+
+- **Dual Portal Architecture**: Separate student and staff portals with role-based access
+- **Multi-Tenant System**: Support for unlimited institutions with complete data isolation
+- **Complete Admission Workflow**: From application to enrollment
+- **Academic Management**: Courses, grades, transcripts, GPA calculation
+- **Financial Management**: Fee tracking, payment processing, invoicing
+- **Reporting & Analytics**: Comprehensive institutional reports
+- **Real-Time Notifications**: Email, SMS, and in-app alerts
+- **Practicum Management**: Clinical postings and logbook tracking
+
+## 🛠️ Technology Stack
+
+### Backend
+- **Framework**: NestJS 10.x
+- **Language**: TypeScript 5.x
+- **Runtime**: Node.js 20.x LTS
+- **Database**: PostgreSQL 16.x
+- **ORM**: Prisma 5.x
+- **Caching**: Redis 7.x
+- **API Documentation**: Swagger/OpenAPI
+
+### Frontend
+- **Framework**: React 18.x
+- **Build Tool**: Vite 5.x
+- **Language**: TypeScript 5.x
+- **Styling**: TailwindCSS 3.x
+- **UI Components**: shadcn/ui
+- **State Management**: Zustand
+- **HTTP Client**: Axios
+
+### Infrastructure
+- **Reverse Proxy**: Nginx 1.26.x
+- **Containerization**: Docker
+- **Orchestration**: Docker Compose (development)
+- **Queue System**: Bull (Redis-based)
+
+## 📋 Prerequisites
+
+- Node.js 20.x LTS
+- npm or yarn
+- Docker & Docker Compose
+- PostgreSQL 16.x (for development without Docker)
+- Redis 7.x (for development without Docker)
+
+## 🚀 Quick Start
+
+### Option 1: Using Docker Compose (Recommended)
+
+```bash
+# Clone the repository
+git clone https://github.com/yourusername/srms.git
+cd srms
+
+# Set up environment variables
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
+
+# Start all services
+docker-compose up -d
+
+# Migrate database
+docker-compose exec backend npm run prisma:migrate
+
+# Access the application
+# Frontend: http://localhost:5173
+# Backend API: http://localhost:3000
+# API Docs: http://localhost:3000/api/docs
+```
+
+### Option 2: Local Development Setup
+
+#### Backend
+
+```bash
+cd backend
+
+# Install dependencies
+npm install
+
+# Set up environment variables
+cp .env.example .env
+
+# Update DATABASE_URL in .env to your local PostgreSQL
+
+# Generate Prisma client
+npm run prisma:generate
+
+# Run migrations
+npm run prisma:migrate
+
+# Seed database (optional)
+npm run prisma:seed
+
+# Start development server
+npm run start:dev
+
+# API available at http://localhost:3000
+```
+
+#### Frontend
+
+```bash
+cd frontend
+
+# Install dependencies
+npm install
+
+# Set up environment variables
+cp .env.example .env
+
+# Start development server
+npm run dev
+
+# App available at http://localhost:5173
+```
+
+## 📚 Project Structure
+
+```
+srms/
+├── backend/                 # NestJS API
+│   ├── src/
+│   │   ├── modules/        # Feature modules
+│   │   ├── config/         # Configuration
+│   │   ├── common/         # Guards, interceptors, decorators
+│   │   └── main.ts
+│   ├── prisma/
+│   │   └── schema.prisma   # Database schema
+│   └── package.json
+├── frontend/                # React + Vite app
+│   ├── src/
+│   │   ├── pages/          # Route pages
+│   │   ├── components/     # React components
+│   │   ├── hooks/          # Custom hooks
+│   │   ├── store/          # Zustand stores
+│   │   └── App.tsx
+│   └── package.json
+├── docs/                    # Documentation
+│   ├── SRMS_PRD_TypeScript.md
+│   ├── SRMS_Database_Schema.md
+│   ├── SRMS_Developer_Guidelines.md
+│   └── SRMS_Implementation_Plan.md
+├── docker-compose.yml
+└── .gitignore
+```
+
+## 🗄️ Database
+
+### Architecture
+- Single PostgreSQL database for all institutions
+- Multi-tenancy via `institution_id` field
+- Complete data isolation at application level
+
+### Setup
+```bash
+# Create database
+createdb srms_db
+
+# Run migrations
+npm run prisma:migrate
+
+# View database
+npm run prisma:studio
+```
+
+## 🔐 Authentication
+
+- JWT-based authentication
+- Role-based access control (RBAC)
+- 9 distinct user roles with granular permissions
+- Secure password hashing with bcryptjs
+
+## 📖 Documentation
+
+Complete documentation is available in the `/docs` folder:
+
+- [Product Requirements Document](./docs/SRMS_PRD_TypeScript.md)
+- [Database Schema](./docs/SRMS_Database_Schema.md)
+- [Developer Guidelines](./docs/SRMS_Developer_Guidelines.md)
+- [Implementation Plan](./docs/SRMS_Implementation_Plan.md)
+
+## 🧪 Testing
+
+```bash
+# Backend
+cd backend
+npm run test              # Unit tests
+npm run test:cov          # Coverage
+npm run test:e2e          # E2E tests
+
+# Frontend
+cd frontend
+npm run test              # Unit tests
+npm run test:e2e          # E2E tests
+```
+
+## 📦 Scripts
+
+### Backend
+```bash
+npm run build             # Build production bundle
+npm run start             # Start production server
+npm run start:dev         # Start development server
+npm run lint              # Run ESLint
+npm run format            # Format code with Prettier
+npm run prisma:generate   # Generate Prisma client
+npm run prisma:migrate    # Run database migrations
+npm run prisma:seed       # Seed database
+npm run prisma:studio     # Open Prisma Studio
+```
+
+### Frontend
+```bash
+npm run dev               # Start development server
+npm run build             # Build production bundle
+npm run preview           # Preview production build
+npm run lint              # Run ESLint
+npm run check             # Check TypeScript
+```
+
+## 🌐 API Endpoints
+
+### Authentication
+- `POST /api/auth/register` - Register new user
+- `POST /api/auth/login` - Login user
+- `POST /api/auth/refresh` - Refresh JWT token
+
+### Students
+- `GET /api/students` - List students
+- `POST /api/students` - Create student
+- `GET /api/students/:id` - Get student
+- `PATCH /api/students/:id` - Update student
+
+### Admissions
+- `POST /api/admissions/apply` - Submit application
+- `GET /api/admissions` - List applications (Admin)
+- `PATCH /api/admissions/:id/approve` - Approve application
+
+### Courses
+- `GET /api/courses` - List courses
+- `POST /api/courses` - Create course (Admin)
+- `GET /api/courses/:id` - Get course details
+
+### Grades
+- `POST /api/grades` - Submit grades (Lecturer)
+- `GET /api/grades/student/:studentId` - Get student grades
+
+### Payments
+- `POST /api/payments` - Create payment
+- `GET /api/payments` - List payments
+- `GET /api/payments/:id` - Get payment details
+
+## 🤝 Contributing
+
+1. Create a feature branch: `git checkout -b feature/feature-name`
+2. Commit changes: `git commit -am 'Add feature'`
+3. Push to branch: `git push origin feature/feature-name`
+4. Submit pull request
+
+## 📋 Development Guidelines
+
+See [SRMS_Developer_Guidelines.md](./docs/SRMS_Developer_Guidelines.md) for:
+- Code style and naming conventions
+- Git workflow and commit messages
+- Architecture patterns
+- Naming conventions for database fields, functions, routes
+
+## 📄 License
+
+MIT License - see LICENSE file for details
+
+## 👥 Team
+
+- **Project Manager**: Your Name
+- **Backend Lead**: Backend Developer
+- **Frontend Lead**: Frontend Developer
+- **DevOps**: DevOps Engineer
+
+## 📞 Support
+
+For issues, questions, or suggestions:
+1. Check existing documentation
+2. Create an issue on GitHub
+3. Contact the development team
+
+## 🎯 Roadmap
+
+- ✅ Phase 1: Foundation & Authentication (Weeks 1-3)
+- ⏳ Phase 2: Student Enrollment (Weeks 4-6)
+- ⏳ Phase 3: Academic Management (Weeks 7-9)
+- ⏳ Phase 4: Billing & Reports (Weeks 10-14)
+- ⏳ Phase 5: Scaling & Production (Weeks 15-20)
+
+---
+
+**Made with ❤️ for educational institutions worldwide**
 
 ---
 
 ## Overview
 
-IHMS is a **100% paperless, federated hospital management system** designed to serve the full spectrum of Nigerian healthcare facilities — from small clinics to teaching hospitals. It delivers end-to-end digital workflows covering patient registration, billing, electronic medical records, pharmacy, laboratory, radiology, inpatient management, insurance claims, HR/payroll, and advanced analytics.
+SRMS is a **100% digital, multi-tenant school management system** designed for health training institutions (colleges, universities, polytechnics). It delivers end-to-end digital workflows covering student admission, registration, biodata management, academic records, course management, fee processing, result handling, attendance tracking, clinical postings, examinations, timetabling, notifications, and advanced analytics.
 
 ### Key Highlights
 
-- **AI-Powered Clinical Intelligence** — GPT-4o-driven diagnosis suggestions, drug interaction alerts, and treatment recommendations (advisory only, doctor-confirmed)
-- **Voice-First Documentation** — Doctors speak, the system transcribes and structures clinical notes via Web Speech API (offline) and OpenAI Whisper (online)
-- **ICD-11 Classification** — WHO ICD-11 Embedded Coding Tool with local API deployment for structured, multi-axial diagnostic coding
-- **Hospital Federation** — Network-of-hospitals model for group state-owned, NGO, or private hospital chains with cross-facility analytics and referral tracking
-- **Nigerian Healthcare Context** — NHIS/HMO integration, Naira currency, local regulatory compliance, Paystack/Flutterwave payments, Termii SMS
-- **Multi-Tenant SaaS** — Supports on-premise LAN deployment and cloud hosting with complete tenant isolation via `facility_id` scoping
+- **AI-Powered Student Analytics** — GPT-4 driven performance analysis, weak student detection, personalized recommendations
+- **Comprehensive Admission System** — Online applications, document uploads, screening, admission letter generation
+- **Academic Excellence Tools** — Course registration, GPA/CGPA calculation, transcript generation, carryover tracking
+- **Multi-Institution Support** — Network-of-institutions model for university systems, multi-campus institutions with cross-facility analytics
+- **Nigerian Education Context** — Naira currency, local compliance, Paystack/Flutterwave payments, Termii SMS
+- **Multi-Tenant Architecture** — Supports on-premise and cloud deployment with complete institution-level data isolation via `institution_id` scoping
 
 ---
 
@@ -29,77 +331,79 @@ IHMS is a **100% paperless, federated hospital management system** designed to s
 
 | Layer | Technology |
 |-------|-----------|
-| **Backend** | Laravel 12 (PHP 8.4) |
-| **Frontend** | React 19.2 + TypeScript |
-| **Bridge** | Inertia.js 2.x (SPA without an API) |
-| **Styling** | TailwindCSS 4.1 + shadcn/ui |
-| **Database** | MySQL 8.0 / MariaDB 10.11+ |
-| **Search** | Laravel Scout + Meilisearch |
-| **Cache/Queue** | Redis |
-| **AI Engine** | OpenAI GPT-4o API |
-| **Voice Engine** | Web Speech API + OpenAI Whisper |
+| **Backend** | Express.js 4.x (Node.js 20+) |
+| **Language** | TypeScript 5.x |
+| **Frontend** | React 19.x + TypeScript |
+| **Styling** | TailwindCSS 4.x + shadcn/ui |
+| **Database** | PostgreSQL 15+ |
+| **ORM** | Prisma 5.x |
+| **API** | RESTful with JWT Authentication |
+| **Cache/Queue** | Redis + Bull |
+| **Real-time** | Socket.io |
+| **AI Engine** | OpenAI GPT-4 API |
+| **File Storage** | AWS S3 / Local Storage |
 | **Payments** | Paystack / Flutterwave |
 | **SMS** | Termii |
-| **PDF Export** | DomPDF |
-| **Testing** | Pest (backend), Vitest (frontend), Playwright (E2E) |
-| **Monitoring** | Laravel Pulse + Sentry |
+| **PDF Export** | PDFKit / Puppeteer |
+| **Testing** | Vitest (Frontend), Jest (Backend), Playwright (E2E) |
+| **Monitoring** | Winston Logger + Sentry |
 
 ### Architecture Pattern
 
-**Domain-Driven Modular Monolith** — All features are organized into domain modules under `app/Modules/{Domain}/`, with shared cross-cutting concerns in `app/Shared/`.
+**Domain-Driven Modular Monolith** — All features are organized into domain modules under `src/modules/{Domain}/`, with shared cross-cutting concerns in `src/shared/`.
 
 ```
-app/
-├── Modules/
-│   ├── Auth/
-│   ├── Facility/
-│   ├── Patient/
-│   ├── Billing/
-│   ├── Inventory/
-│   ├── Clinical/
-│   ├── Laboratory/
-│   ├── Pharmacy/
-│   ├── Radiology/
-│   ├── Inpatient/
-│   ├── Insurance/
-│   ├── HR/
-│   ├── Analytics/
-│   ├── Federation/
-│   └── AI/
-├── Shared/
-│   ├── Enums/
-│   ├── Traits/          # BelongsToFacility, HasUuid, Auditable, HasRoles
-│   ├── Scopes/          # FacilityScope (global), NetworkScope
-│   ├── Services/        # TenantContext, AuditService
-│   └── Middleware/
-└── Providers/
+src/
+├── modules/
+│   ├── auth/
+│   ├── student/
+│   ├── admission/
+│   ├── course/
+│   ├── grade/
+│   ├── result/
+│   ├── attendance/
+│   ├── clinical/
+│   ├── payment/
+│   ├── notification/
+│   └── ... (other modules)
+├── shared/
+│   ├── types/
+│   ├── utils/
+│   ├── guards/
+│   ├── middleware/
+│   ├── decorators/
+│   └── services/
+├── core/
+│   ├── database/
+│   ├── config/
+│   ├── logger/
+│   └── errors/
+└── app.ts
 ```
 
 ---
 
-## Modules & Phases
+## Modules & Phases (20 Core Modules)
 
 | Phase | Modules | Description |
 |-------|---------|-------------|
-| **1 — Foundation** | Auth, RBAC, Tenancy, Facility, Departments, Audit, Notifications | Core architecture, multi-tenant setup, role-based access control |
-| **2 — Patient & Revenue** | Patient, Queue, Inventory, Billing, Insurance Partners | Patient registration, queue management, billing, payments |
-| **3 — EMR & Clinical** | Encounters, Vitals, SOAP, Prescriptions, Lab, Radiology, Pharmacy, Voice, ICD-11, AI | Full electronic medical records with voice and AI |
-| **4 — Inpatient** | Wards, Beds, Admissions, Nursing Notes, Discharge | Inpatient management and bed tracking |
-| **5 — Insurance** | Claims Processing, Tariffs, HMO Integration | NHIS/HMO claims and settlement tracking |
-| **6 — HR & Operations** | Staff Profiles, Attendance, Leave, Shifts, Payroll | Human resources and operational management |
-| **7 — Analytics & Federation** | Dashboards, PDF/CSV Export, Federation Engine, Surveillance | Cross-facility analytics and reporting |
-| **8 — Advanced** | Payment Gateway, SMS, E2E Tests, Mobile API, Teaching Hospital | Online payments, mobile API (Sanctum), advanced features |
+| **1 — Foundation** | Auth, RBAC, Institution Mgmt, User Mgmt, Audit | Core infrastructure, multi-institution tenant setup, role-based access |
+| **2 — Student & Admission** | Admission, Student Profile, Course & Programme | Application system, student biodata, program management |
+| **3 — Academic Core** | Course Registration, Academic Records, Attendance | Enrollment, transcripts, GPA/CGPA, attendance tracking |
+| **4 — Assessment** | Grade Management, Result Processing, CBT/Exams | Grading, result entry/approval, online examinations |
+| **5 — Clinical (Health Schools)** | Clinical Posting, Practical Labs | Hospital assignments, logbooks, assessments |
+| **6 — Operations** | Timetabling, Notifications, Reports & Analytics | Schedule generation, messaging, dashboards |
+| **7 — Finance & Billing** | Fees & Payments, Invoicing, Receipt Generation | Fee setup, payment processing, financial reporting |
+| **8 — AI & Support** | AI Chatbot, Help Desk, Student Analytics | Intelligent assistance, ticketing system, performance analysis |
 
 ---
 
 ## Prerequisites
 
-- **PHP** >= 8.4
-- **Composer** >= 2.x
 - **Node.js** >= 20.x
-- **MySQL** 8.0+ or **MariaDB** 10.11+
-- **Redis** >= 7.x
-- **Meilisearch** >= 1.x
+- **npm** >= 10.x  
+- **PostgreSQL** >= 15.x
+- **Redis** >= 7.x (optional, for caching/queues)
 - **Git** >= 2.x
 
 ---
@@ -108,54 +412,48 @@ app/
 
 ```bash
 # Clone the repository
-git clone https://github.com/SInnovative-Solutions-Limited/ihms.git
-cd ihms
+git clone <repo-url>
+cd srms
 
-# Install PHP dependencies
-composer install
-
-# Install Node.js dependencies
+# Install backend dependencies
+cd backend
 npm install
 
-# Environment configuration
-cp .env.example .env
-php artisan key:generate
+# Install frontend dependencies
+cd ../frontend
+npm install
 
-# Configure your .env file with:
-# - Database credentials (DB_HOST, DB_DATABASE, DB_USERNAME, DB_PASSWORD)
-# - Redis connection (REDIS_HOST, REDIS_PORT)
-# - Meilisearch (SCOUT_DRIVER, MEILISEARCH_HOST, MEILISEARCH_KEY)
-# - OpenAI API key (OPENAI_API_KEY) — for AI features
-# - Paystack/Flutterwave keys — for online payments
-# - Termii API key — for SMS notifications
+# Environment configuration - Backend
+cd ../backend
+cp .env.example .env.development
+# Configure: DATABASE_URL, JWT_SECRET, FRONTEND_URL
 
-# Run database migrations
-php artisan migrate
+# Environment configuration - Frontend  
+cd ../frontend
+cp .env.example .env.development
+# Configure: VITE_API_URL
 
-# Seed the database
-php artisan db:seed
-
-# Build frontend assets
-npm run build
+# Setup database
+cd ../backend
+npm run db:migrate
+npm run db:seed
 
 # Start the development server
-php artisan serve
+npm run dev
 ```
 
-### Development Mode
+### Development Mode (2 terminals)
 
 ```bash
-# Terminal 1 — Laravel backend
-php artisan serve
-
-# Terminal 2 — Vite dev server (HMR)
+# Terminal 1 — Backend (Express API)
+cd backend
 npm run dev
+# Runs on http://localhost:3000
 
-# Terminal 3 — Queue worker
-php artisan queue:work
-
-# Terminal 4 — Meilisearch (if not running as a service)
-meilisearch
+# Terminal 2 — Frontend (React SPA)
+cd frontend
+npm run dev
+# Runs on http://localhost:5173
 ```
 
 ---
@@ -163,25 +461,26 @@ meilisearch
 ## Testing
 
 ```bash
-# Backend tests (Pest)
-php artisan test
+# Backend tests (Jest)
+cd backend
+npm run test
 
 # Frontend tests (Vitest)
+cd frontend
 npm run test
 
 # E2E tests (Playwright)
-npx playwright test
+npm run test:e2e
 
 # Test coverage
-php artisan test --coverage
-npm run test -- --coverage
+npm run test:coverage
 ```
 
 ### Coverage Targets
 
 | Layer | Target |
 |-------|--------|
-| Backend (Pest) | ≥ 80% |
+| Backend (Jest) | ≥ 80% |
 | Frontend (Vitest) | ≥ 70% |
 | E2E (Playwright) | Critical paths |
 
@@ -191,13 +490,13 @@ npm run test -- --coverage
 
 ### Key Conventions
 
-- **Tenant Isolation**: Every model with `facility_id` uses the `BelongsToFacility` trait with a global `FacilityScope`
-- **UUID Public Keys**: All URL-exposed models use UUIDv7 via the `HasUuid` trait — integer IDs are never exposed
-- **Audit Trail**: Clinical and financial models use the `Auditable` trait for comprehensive change logging
-- **Money**: All Naira amounts use `DECIMAL(15,2)` and are formatted with `formatNaira()` on the frontend
-- **Search**: Full-text search via Laravel Scout + Meilisearch on patients, products, and ICD-11 codes
-- **Feature Flags**: Laravel Pennant for phase-based feature activation — no hard-coded boolean toggles
-- **AI Output**: Always advisory only — never auto-applied without explicit doctor confirmation
+- **Tenant Isolation**: Every model with `institution_id` uses the `BelongsToInstitution` scope with global scoping
+- **UUID Public Keys**: All URL-exposed models use UUIDv7 — integer IDs are never exposed
+- **Audit Trail**: Academic and financial models use audit logging for comprehensive change tracking
+- **Money**: All Naira amounts use `Decimal` and are formatted with `formatNaira()` on the frontend
+- **Search**: Full-text search via Prisma + PostgreSQL for students, courses, and resources
+- **Feature Flags**: Controlled feature activation per institution
+- **Validation**: Zod schemas for all API inputs
 
 ### Git Workflow
 
@@ -207,7 +506,7 @@ main ← develop ← feature/{module}-{feature-name}
 ```
 
 - Feature branches from `develop`
-- PRs require at least 1 review from the lead developer
+- PRs require code review before merge
 - All tests must pass before merge
 - Conventional commit messages: `feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`
 
@@ -215,15 +514,15 @@ main ← develop ← feature/{module}-{feature-name}
 
 ## Database
 
-The system uses approximately **75 tables** organized by domain phase. Key conventions:
+The system uses approximately **50+ tables** organized by domain. Key conventions:
 
-- `facility_id` on all tenant-scoped tables
+- `institution_id` on all tenant-scoped tables
 - `uuid` (UUIDv7) column for public-facing identifiers
-- `SoftDeletes` on recoverable models
-- `ENUM` columns backed by PHP 8.4 enums
-- Polymorphic audit logging via `audit_logs` table
+- Soft deletes on recoverable models
+- Comprehensive schema defined in Prisma
+- Audit logging for sensitive operations
 
-For the complete schema reference, see [docs/IHMS_Database_Schema.md](docs/IHMS_Database_Schema.md).
+For the complete schema reference, see [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md).
 
 ---
 
@@ -231,21 +530,10 @@ For the complete schema reference, see [docs/IHMS_Database_Schema.md](docs/IHMS_
 
 | Document | Description |
 |----------|-------------|
-| [IHMS_PRD_Laravel.md](docs/IHMS_PRD_Laravel.md) | Product Requirements Document — full system specification |
-| [IHMS_Database_Schema.md](docs/IHMS_Database_Schema.md) | Complete database schema with ~75 table definitions |
-| [IHMS_Developer_Guidelines.md](docs/IHMS_Developer_Guidelines.md) | Coding standards, conventions, and architecture rules |
-| [IHMS_Implementation_Plan.md](docs/IHMS_Implementation_Plan.md) | 13-week sprint plan with team allocation |
-
----
-
-## Team
-
-| Role | Responsibility |
-|------|---------------|
-| **BE-A** (Lead Backend) | Architecture, core domain logic, complex integrations |
-| **FE-A** (Lead Frontend) | Component architecture, complex UI workflows |
-| **BE-B** (Support Backend) | Migrations, seeders, CRUD scaffolding, tests |
-| **FE-B** (Support Frontend) | Layouts, forms, data tables, accessibility |
+| [SRMS_PRD_TypeScript.md](docs/SRMS_PRD_TypeScript.md) | Product Requirements Document — full system specification |
+| [SRMS_Database_Schema.md](docs/SRMS_Database_Schema.md) | Complete database schema with table definitions |
+| [SRMS_Developer_Guidelines.md](docs/SRMS_Developer_Guidelines.md) | Coding standards, conventions, and architecture rules |
+| [SRMS_Implementation_Plan.md](docs/SRMS_Implementation_Plan.md) | Implementation roadmap with phase planning |
 
 ---
 
@@ -253,13 +541,13 @@ For the complete schema reference, see [docs/IHMS_Database_Schema.md](docs/IHMS_
 
 | Metric | Target |
 |--------|--------|
-| System uptime (LAN) | ≥ 99.5% |
-| Patient registration | < 60 seconds |
-| Consultation cycle | < 5 minutes |
+| System uptime | ≥ 99.5% |
+| Student registration | < 60 seconds |
 | Page load (P95) | < 800ms |
+| API response (P95) | < 200ms |
 
 ---
 
 ## License
 
-This project is proprietary software developed by **SInnovative Solutions Limited**. All rights reserved. Unauthorized copying, distribution, or modification is strictly prohibited.
+This project is proprietary software. All rights reserved. Unauthorized copying, distribution, or modification is strictly prohibited.
