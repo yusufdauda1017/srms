@@ -1,1019 +1,1368 @@
-# SRMS — School Records Management System Database Schema
+# SRMS Complete Database Schema (Phase 1-10)
 
-> **Complete database design for TypeScript/Node.js + PostgreSQL implementation**
-> **All tables are school/education-focused (ZERO hospital content)**
-> **Generated: March 13, 2026**
-
----
-
-## Table of Contents
-
-1. [Overview](#overview)
-2. [Core Design Principles](#core-design-principles)
-3. [Phase 1 — Foundation & Authentication](#phase-1--foundation--authentication)
-4. [Phase 2 — Institution & User Management](#phase-2--institution--user-management)
-5. [Phase 3 — Student Enrollment & Admission](#phase-3--student-enrollment--admission)
-6. [Phase 4 — Academic Structure](#phase-4--academic-structure)
-7. [Phase 5 — Course Management](#phase-5--course-management)
-8. [Phase 6 — Grades & Results](#phase-6--grades--results)
-9. [Phase 7 — Attendance & Participation](#phase-7--attendance--participation)
-10. [Phase 8 — Assessments & Examinations](#phase-8--assessments--examinations)
-11. [Phase 9 — Practicum & Clinical Postings](#phase-9--practicum--clinical-postings)
-12. [Phase 10 — Payment & Billing](#phase-10--payment--billing)
-13. [Phase 11 — Notifications & Communication](#phase-11--notifications--communication)
-14. [Phase 12 — Reports & Analytics](#phase-12--reports--analytics)
-15. [Phase 13 — Transcripts & Certificates](#phase-13--transcripts--certificates)
-16. [Multi-Institution Federation](#multi-institution-federation)
-17. [Audit & System Tables](#audit--system-tables)
+> **Multi-Tenant Database Architecture with Institution-Specific Modules**  
+> **Two-tier design: Platform Database + Institution Databases**  
+> **Complete physical and logical data isolation**  
+> **PostgreSQL 16.x with Prisma ORM**
 
 ---
 
-## Overview
+## Architecture Overview
 
-| Phase | Tables | Focus | Status |
-|-------|--------|-------|--------|
-| Foundation | 3 | PostgreSQL system, UUIDs, timezones | ✅ |
-| Institution | 4 | Organizations, departments, settings | ✅ |
-| Enrollment | 6 | Students, admission, applications | ✅ |
-| Academic | 5 | Programmes, levels, courses | ✅ |
-| Courses | 8 | Course details, prerequisites, topics | ✅ |
-| Grades | 7 | Grading, assessments, results | ✅ |
-| Attendance | 5 | Class sessions, attendance, participation | ✅ |
-| Assessments | 8 | Tests, assignments, rubrics, submissions | ✅ |
-| Practicum | 6 | Clinical postings, sites, logbooks | ✅ |
-| Billing | 10 | Fee structures, invoices, payments, receipts | ✅ |
-| Notifications | 4 | Email, SMS, in-app messages, templates | ✅ |
-| Reports | 6 | Dashboards, analytics, exports | ✅ |
-| Certificates | 4 | Transcripts, ID cards, certificates | ✅ |
-| Federation | 4 | Network, institution linking | ✅ |
-| **Total** | **~85** | **100% school-focused** | **✅** |
+SRMS uses a **two-database model** for complete tenant isolation:
 
----
-
-## Core Design Principles
-
-1. **No Clinical/Healthcare Content**: Zero references to patients, doctors, prescriptions, vitals, lab orders, pharmacy, etc.
-2. **School-First Terminology**: Students, lecturers, courses, grades, transcripts, degrees
-3. **Multi-Tenant Isolation**: All tables include `institution_id` for tenant scoping
-4. **UUID Primary Keys**: All public-facing IDs use UUIDv7
-5. **Audit Trail**: Financial and academic records are immutable (audit-logged)
-6. **PostgreSQL Native**: Uses JSONB, ENUM, date ranges, constraints
-7. **Cascading Rules**: Proper on-delete behavior for referential integrity
-
----
-
-## Phase 1 — Foundation & Authentication
-
-### 1. `users`
-Core user table for all system roles (lecturers, coordinators, admins, students)
-
-```sql
-CREATE TABLE users (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  email VARCHAR(255) NOT NULL UNIQUE,
-  password_hash VARCHAR(255) NOT NULL,
-  full_name VARCHAR(200) NOT NULL,
-  role VARCHAR(50) NOT NULL, -- 'student', 'lecturer', 'coordinator', 'admin', 'superadmin'
-  status VARCHAR(50) DEFAULT 'active', -- 'active', 'inactive', 'suspended'
-  last_login_at TIMESTAMP NULL,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  deleted_at TIMESTAMP NULL,
-  
-  CONSTRAINT role_check CHECK (role IN ('student', 'lecturer', 'coordinator', 'admin', 'superadmin'))
-);
-
-CREATE INDEX idx_users_email ON users(email);
-CREATE INDEX idx_users_role ON users(role);
-CREATE INDEX idx_users_uuid ON users(uuid);
 ```
-
-### 2. `user_sessions`
-Active sessions for web/mobile authentication (JWT tokens)
-
-```sql
-CREATE TABLE user_sessions (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  token_hash VARCHAR(255) NOT NULL UNIQUE,
-  ip_address INET,
-  user_agent TEXT,
-  expires_at TIMESTAMP NOT NULL,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  
-  CONSTRAINT valid_expiry CHECK (expires_at > CURRENT_TIMESTAMP)
-);
-
-CREATE INDEX idx_sessions_user_id ON user_sessions(user_id);
-CREATE INDEX idx_sessions_expires ON user_sessions(expires_at);
-```
-
-### 3. `audit_logs`
-Immutable audit trail for all financial/academic changes
-
-```sql
-CREATE TABLE audit_logs (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  user_id BIGINT REFERENCES users(id),
-  institution_id BIGINT,
-  action VARCHAR(100) NOT NULL, -- 'create', 'update', 'delete', 'grade_entry', 'payment'
-  entity_type VARCHAR(100) NOT NULL, -- table name: 'grades', 'invoices', etc.
-  entity_id BIGINT,
-  changes JSONB, -- {before: {...}, after: {...}}
-  ip_address INET,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  
-  CONSTRAINT immutable_log CHECK (created_at <= CURRENT_TIMESTAMP)
-);
-
-CREATE INDEX idx_audit_user_id ON audit_logs(user_id);
-CREATE INDEX idx_audit_entity ON audit_logs(entity_type, entity_id);
-CREATE INDEX idx_audit_created ON audit_logs(created_at);
+┌────────────────────────────────────────┐
+│     PLATFORM DATABASE                  │
+│     (srms_platform)                    │
+│                                        │
+│  PHASE 1-4 (Foundation):               │
+│  • institutions (all schools)          │
+│  • subscriptions (billing)             │
+│  • domains (subdomain/custom)          │
+│  • platform_users (admin team)         │
+│  • audit_logs (system events)          │
+│  • settings (global config)            │
+│  • roles_permissions (RBAC)            │
+└────────────────────────────────────────┘
+              │
+              ├── Tenant Detection
+              │   (Redis Cache)
+              │
+       ┌──────┼──────┬─────────┐
+       │      │      │         │
+       ▼      ▼      ▼         ▼
+    gsu_db  fuk_db atbu_db  ... (N institutions)
+    
+    ┌───────────────────────────────┐
+    │ GSU Tenant Database           │
+    ├───────────────────────────────┤
+    │ PHASE 5: Student Management   │
+    │ • students                    │
+    │ • student_profiles            │
+    │ • student_audit_logs          │
+    │                               │
+    │ PHASE 6: Course Management    │
+    │ • courses                     │
+    │ • course_units                │
+    │ • departments                 │
+    │ • course_prerequisites        │
+    │                               │
+    │ PHASE 7: Fee Processing       │
+    │ • fee_structures              │
+    │ • fee_invoices                │
+    │ • fee_exceptions              │
+    │ • fee_policies                │
+    │                               │
+    │ PHASE 8: Enrollment & Reg     │
+    │ • enrollment_periods          │
+    │ • course_registrations        │
+    │ • course_caps                 │
+    │                               │
+    │ PHASE 9: Grade Management     │
+    │ • grades                      │
+    │ • grade_policies              │
+    │ • grade_disputes              │
+    │ • transcripts                 │
+    │                               │
+    │ PHASE 10: Payment Gateway     │
+    │ • payment_gateway_configs     │
+    │ • payments                    │
+    │ • payment_settlements         │
+    └───────────────────────────────┘
+    (isolated per institution)
 ```
 
 ---
 
-## Phase 2 — Institution & User Management
+## Platform Database Schema (`srms_platform`)
 
-### 4. `institutions`
-Organization (university, college, school) with dual portal domains (student + staff) for role-based access
+### Phase 1-4: Foundation Tables (5 weeks)
+
+#### 1. **institutions** — Master list of schools
 
 ```sql
 CREATE TABLE institutions (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  name VARCHAR(200) NOT NULL,
-  code VARCHAR(50) NOT NULL UNIQUE, -- e.g., 'GSU', 'UNILAG', 'LASU'
-  student_portal_domain VARCHAR(255) UNIQUE, -- e.g., 'student.portal.gsu.edu.ng'
-  staff_portal_domain VARCHAR(255) UNIQUE,   -- e.g., 'staff.portal.gsu.edu.ng'
-  country VARCHAR(100) DEFAULT 'Nigeria',
-  city VARCHAR(100),
-  address TEXT,
-  contact_email VARCHAR(255),
-  contact_phone VARCHAR(20),
-  website VARCHAR(255),
-  logo_url TEXT,
-  timezone VARCHAR(50) DEFAULT 'Africa/Lagos',
-  settings JSONB DEFAULT '{}', -- {billing_mode, currency, date_format, ...}
-  status VARCHAR(50) DEFAULT 'active',
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX idx_institutions_code ON institutions(code);
-CREATE INDEX idx_institutions_uuid ON institutions(uuid);
-CREATE INDEX idx_institutions_student_domain ON institutions(student_portal_domain);
-CREATE INDEX idx_institutions_staff_domain ON institutions(staff_portal_domain);
-
--- Real-world example data:
-INSERT INTO institutions (
-  name, code, student_portal_domain, staff_portal_domain, 
-  country, city, timezone
-) VALUES
-  ('Goa State University', 'GSU', 'student.portal.gsu.edu.ng', 'staff.portal.gsu.edu.ng', 
-   'India', 'Goa', 'Asia/Kolkata'),
-  ('University of Lagos', 'UNILAG', 'student.portal.unilag.edu.ng', 'staff.portal.unilag.edu.ng', 
-   'Nigeria', 'Lagos', 'Africa/Lagos'),
-  ('Lagos State University', 'LASU', 'student.portal.lasu.edu.ng', 'staff.portal.lasu.edu.ng', 
-   'Nigeria', 'Lagos', 'Africa/Lagos'),
-  ('Covenant University', 'COVENANT', 'student.portal.covenantuniversity.edu.ng', 'staff.portal.covenantuniversity.edu.ng', 
-   'Nigeria', 'Ota', 'Africa/Lagos');
-```
-
-### 5. `institution_users`
-Link users to institutions (institutional roles)
-
-```sql
-CREATE TABLE institution_users (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  institution_id BIGINT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
-  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  institutional_role VARCHAR(100) NOT NULL, -- 'rector', 'dean', 'head_of_dept', 'lecturer', 'coordinator'
-  department_id BIGINT,
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  -- Basic Info
+  name VARCHAR(255) NOT NULL UNIQUE,
+  abbreviation VARCHAR(10) UNIQUE,
+  description TEXT,
+  
+  -- Domain Info
+  platform_subdomain VARCHAR(100) UNIQUE,  -- "gsu", "fuk"
+  custom_domain VARCHAR(255) UNIQUE,       -- "portal.gsu.edu.ng"
+  
+  -- Database Info
+  database_name VARCHAR(100) NOT NULL UNIQUE, -- "gsu_db", "fuk_db"
+  database_host VARCHAR(255) DEFAULT 'localhost',
+  database_port INTEGER DEFAULT 5432,
+  database_user VARCHAR(100),
+  
+  -- Contact Info
+  admin_email VARCHAR(255) NOT NULL,
+  admin_phone VARCHAR(20),
+  location VARCHAR(255),
+  
+  -- Subscription Info
+  subscription_tier VARCHAR(50), -- "starter", "pro", "enterprise"
+  subscription_status VARCHAR(50) DEFAULT 'active', -- "active", "suspended", "cancelled"
+  subscription_start_date DATE,
+  subscription_end_date DATE,
+  max_students INTEGER,
+  max_courses INTEGER,
+  
+  -- Status
   is_active BOOLEAN DEFAULT true,
-  assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  established_date DATE,
+  logo_url VARCHAR(512),
   
-  CONSTRAINT unique_user_per_institution UNIQUE(institution_id, user_id)
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  created_by UUID REFERENCES platform_users(id),
+  
+  CONSTRAINT valid_domain CHECK (
+    platform_subdomain IS NOT NULL OR custom_domain IS NOT NULL
+  )
 );
 
-CREATE INDEX idx_inst_users_institution ON institution_users(institution_id);
-CREATE INDEX idx_inst_users_user ON institution_users(user_id);
+CREATE INDEX idx_institutions_subdomain ON institutions(platform_subdomain);
+CREATE INDEX idx_institutions_custom_domain ON institutions(custom_domain);
+CREATE INDEX idx_institutions_database_name ON institutions(database_name);
 ```
 
-### 6. `departments`
-Academic departments (School of Medicine, Faculty of Engineering)
+#### 2. **domains** — Subdomain and custom domain routing
 
 ```sql
-CREATE TABLE departments (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  institution_id BIGINT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
-  name VARCHAR(200) NOT NULL, -- 'Department of Medicine', 'School of Engineering'
-  code VARCHAR(50) NOT NULL,
-  head_of_department_id BIGINT REFERENCES users(id),
-  budget DECIMAL(12, 2),
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+CREATE TABLE domains (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   
-  CONSTRAINT unique_dept_per_institution UNIQUE(institution_id, code)
+  institution_id UUID NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+  
+  -- Domain Type
+  domain_type VARCHAR(50) NOT NULL, -- "platform", "subdomain", "custom"
+  domain_name VARCHAR(255) NOT NULL UNIQUE,
+  
+  -- Routing
+  target_url VARCHAR(512),
+  
+  -- Status
+  is_active BOOLEAN DEFAULT true,
+  verified_at TIMESTAMP,
+  ssl_enabled BOOLEAN DEFAULT false,
+  ssl_certificate_path VARCHAR(512),
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  
+  CONSTRAINT valid_domain_format CHECK (domain_name ~ '^[a-zA-Z0-9.-]+$')
 );
 
-CREATE INDEX idx_departments_institution ON departments(institution_id);
+CREATE INDEX idx_domains_institution_id ON domains(institution_id);
+CREATE INDEX idx_domains_domain_name ON domains(domain_name);
 ```
 
-### 7. `settings`
-Institution configuration (billing, academic calendar, grading scales)
+#### 3. **subscriptions** — Billing and plan management
+
+```sql
+CREATE TABLE subscriptions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+  
+  -- Plan Details
+  plan_name VARCHAR(100) NOT NULL, -- "starter", "pro", "enterprise"
+  plan_price DECIMAL(10, 2),
+  billing_cycle VARCHAR(50), -- "monthly", "annual"
+  
+  -- Status
+  status VARCHAR(50) DEFAULT 'active', -- "active", "past_due", "cancelled", "expired"
+  
+  -- Dates
+  start_date DATE NOT NULL,
+  end_date DATE,
+  renewal_date DATE,
+  
+  -- Payment Info
+  payment_method VARCHAR(50),
+  auto_renewal BOOLEAN DEFAULT true,
+  
+  -- Features (JSON array of enabled features)
+  features JSONB DEFAULT '{}',
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  
+  CONSTRAINT valid_dates CHECK (start_date <= end_date)
+);
+
+CREATE INDEX idx_subscriptions_institution_id ON subscriptions(institution_id);
+CREATE INDEX idx_subscriptions_status ON subscriptions(status);
+```
+
+#### 4. **platform_users** — Super admin team
+
+```sql
+CREATE TABLE platform_users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  -- Basic Info
+  email VARCHAR(255) NOT NULL UNIQUE,
+  password_hash VARCHAR(512) NOT NULL,
+  first_name VARCHAR(100),
+  last_name VARCHAR(100),
+  
+  -- Role (for platform admin)
+  role VARCHAR(50) DEFAULT 'viewer', -- "super_admin", "admin", "support", "viewer"
+  
+  -- Status
+  is_active BOOLEAN DEFAULT true,
+  is_verified BOOLEAN DEFAULT false,
+  two_factor_enabled BOOLEAN DEFAULT false,
+  
+  -- Dates
+  last_login_at TIMESTAMP,
+  password_changed_at TIMESTAMP,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  
+  CONSTRAINT valid_email CHECK (email ~ '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}$')
+);
+
+CREATE INDEX idx_platform_users_email ON platform_users(email);
+CREATE INDEX idx_platform_users_role ON platform_users(role);
+```
+
+#### 5. **audit_logs** — Cross-cutting audit trail
+
+```sql
+CREATE TABLE audit_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  -- Context
+  institution_id UUID,
+  user_id UUID REFERENCES platform_users(id) ON DELETE SET NULL,
+  
+  -- Event Details
+  action VARCHAR(100) NOT NULL, -- "CREATE", "UPDATE", "DELETE", "LOGIN", "LOGOUT"
+  entity_type VARCHAR(100) NOT NULL, -- "institution", "user", "domain", "student", etc.
+  entity_id VARCHAR(255),
+  
+  -- Before/After
+  old_values JSONB,
+  new_values JSONB,
+  
+  -- Request Info
+  ip_address VARCHAR(45),
+  user_agent TEXT,
+  request_path VARCHAR(512),
+  
+  -- Status
+  status VARCHAR(50) DEFAULT 'success', -- "success", "failure"
+  error_message TEXT,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  
+  CONSTRAINT valid_action CHECK (action IN ('CREATE', 'UPDATE', 'DELETE', 'LOGIN', 'LOGOUT', 'VERIFY', 'UNLOCK'))
+);
+
+CREATE INDEX idx_audit_logs_institution_id ON audit_logs(institution_id);
+CREATE INDEX idx_audit_logs_user_id ON audit_logs(user_id);
+CREATE INDEX idx_audit_logs_entity_type ON audit_logs(entity_type);
+CREATE INDEX idx_audit_logs_created_at ON audit_logs(created_at);
+CREATE INDEX idx_audit_logs_action ON audit_logs(action);
+```
+
+#### 6. **settings** — Global configuration
 
 ```sql
 CREATE TABLE settings (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  institution_id BIGINT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
-  setting_key VARCHAR(100) NOT NULL,
-  setting_value JSONB,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   
-  CONSTRAINT unique_setting_per_institution UNIQUE(institution_id, setting_key)
+  institution_id UUID REFERENCES institutions(id) ON DELETE CASCADE,
+  
+  -- Setting Key-Value
+  setting_key VARCHAR(255) NOT NULL,
+  setting_value JSONB,
+  
+  -- Type
+  setting_type VARCHAR(50), -- "string", "integer", "boolean", "json"
+  
+  -- Status
+  is_active BOOLEAN DEFAULT true,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  
+  UNIQUE(institution_id, setting_key)
 );
 
--- Example settings:
--- billing_mode: 'upfront' | 'installment' | 'sponsored'
--- pass_mark: 40
--- grade_scale: [{name: 'A', min: 80, max: 100}, ...]
--- academic_year_start: '2026-09-01'
+CREATE INDEX idx_settings_institution_id ON settings(institution_id);
+CREATE INDEX idx_settings_key ON settings(setting_key);
+```
+
+#### 7. **roles_permissions** — Role-based access control
+
+```sql
+CREATE TABLE roles (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID REFERENCES institutions(id) ON DELETE CASCADE,
+  
+  -- Role Details
+  role_name VARCHAR(100) NOT NULL,
+  role_type VARCHAR(50), -- "platform", "institution-staff", "institution-student"
+  description TEXT,
+  
+  -- Status
+  is_active BOOLEAN DEFAULT true,
+  is_custom BOOLEAN DEFAULT false,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  
+  UNIQUE(institution_id, role_name)
+);
+
+CREATE TABLE permissions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  -- Permission Details
+  permission_name VARCHAR(255) NOT NULL UNIQUE,
+  description TEXT,
+  module VARCHAR(100), -- "student", "course", "grade", "payment"
+  action VARCHAR(50), -- "create", "read", "update", "delete"
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE TABLE role_permissions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  role_id UUID NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+  permission_id UUID NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
+  
+  UNIQUE(role_id, permission_id)
+);
+
+CREATE INDEX idx_roles_institution_id ON roles(institution_id);
+CREATE INDEX idx_role_permissions_role_id ON role_permissions(role_id);
 ```
 
 ---
 
-## Phase 3 — Student Enrollment & Admission
+## Tenant Database Template Schema
 
-### Overview: Complete Student Lifecycle
+Each institution gets an independent database with the following tables, which can be implemented in phases:
 
-The system manages students from initial application through graduation. The data flow is:
+### Phase 5: Student Management Module
 
-```
-PHASE 1: APPLICATION
-  └─ Applicant creates account (not in `users` table yet)
-  └─ Application form submitted (stored in `admissions` table)
-  └─ Application fee paid (stored in `payments` table)
-  └─ Status: "pending" in `admissions.application_status`
-
-PHASE 2: REVIEW & DECISION
-  └─ Admission Officer reviews application
-  └─ Decision made: approved/rejected
-  └─ `admissions.application_status` = "approved"
-  └─ Applicant notified via email
-  └─ Unique Application Form Number assigned
-
-PHASE 3: POST-ADMISSION
-  └─ Applicant logs into main portal
-  └─ User account created in `users` table
-  └─ Acceptance fee paid (stored in `payments` table)
-  └─ TRIGGER: System auto-generates unique Registration Number
-  └─ Student record created in `students` table
-  └─ Registration Number: format like HIT/GMB/CS/2026/0145
-
-PHASE 4: ENROLLMENT
-  └─ Student registers courses for semester
-  └─ Course enrollments stored in `enrollments` table
-  └─ Status: "enrolled" in `students.status`
-
-PHASE 5: ACADEMIC
-  └─ Student attends classes
-  └─ Grades recorded in `grades` table
-  └─ GPA calculated
-  └─ Results published
-
-PHASE 6: COMPLETION
-  └─ Student graduates
-  └─ Status: "graduated" in `students.status`
-  └─ Transcript generated from `transcripts` table
-```
-
-### Key Points:
-- **Before fee payment**: Application data in `admissions` table, NOT in `students` table
-- **After fee payments**: Student record created with auto-generated registration number
-- **Single record per payment**: Each payment creates payment receipt (immutable)
-- **Application Form Number**: Generated during application submission (e.g., APP-2026-4F9X2K)
-- **Registration Number**: Generated automatically after school fee payment (e.g., HIT/GMB/CS/2026/0145)
-
----
-
-### 8. `students`
-Student core data
+#### 1. **students** — Core student records
 
 ```sql
 CREATE TABLE students (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  institution_id BIGINT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
-  student_id VARCHAR(50) NOT NULL, -- e.g., 'MED/2026/001'
-  admission_number VARCHAR(50) UNIQUE,
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID NOT NULL, -- Links to platform DB
+  
+  -- Identification
+  enrollment_number VARCHAR(50) UNIQUE NOT NULL, -- e.g., "GSU/2024/0001"
+  pid VARCHAR(20) UNIQUE, -- Personal ID (national ID, passport)
+  
+  -- Personal Data
   first_name VARCHAR(100) NOT NULL,
   last_name VARCHAR(100) NOT NULL,
   middle_name VARCHAR(100),
   email VARCHAR(255) UNIQUE NOT NULL,
   phone VARCHAR(20),
   date_of_birth DATE,
-  gender ENUM('male', 'female', 'other'),
-  nationality VARCHAR(100),
-  state_of_origin VARCHAR(100),
-  blood_type VARCHAR(5),
-  medical_condition TEXT,
-  emergency_contact_name VARCHAR(200),
-  emergency_contact_phone VARCHAR(20),
-  status VARCHAR(50) DEFAULT 'active', -- 'enrolled', 'inactive', 'graduated', 'withdrawn'
+  gender VARCHAR(20), -- "male", "female", "other"
+  
+  -- Address
+  residential_address TEXT,
+  residential_city VARCHAR(100),
+  residential_country VARCHAR(100),
+  
+  -- Institution Info
+  department_id UUID, -- References departments table
+  level INTEGER, -- 100, 200, 300, 400
   admission_date DATE,
-  enrolled_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   
-  CONSTRAINT unique_student_per_institution UNIQUE(institution_id, student_id)
-);
-
-CREATE INDEX idx_students_institution ON students(institution_id);
-CREATE INDEX idx_students_user ON students(user_id);
-CREATE INDEX idx_students_email ON students(email);
-```
-
-### 9. `admissions`
-Admission applications and records
-
-```sql
-CREATE TABLE admissions (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  institution_id BIGINT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
-  programme_id BIGINT NOT NULL,
-  application_number VARCHAR(50) NOT NULL UNIQUE,
-  applicant_email VARCHAR(255),
-  applicant_phone VARCHAR(20),
-  first_name VARCHAR(100) NOT NULL,
-  last_name VARCHAR(100) NOT NULL,
-  date_of_birth DATE,
-  qualification_held VARCHAR(100), -- 'WAEC', 'NECO', etc.
-  qualification_year YEAR,
-  qualification_score DECIMAL(5, 2),
-  entry_requirement_met BOOLEAN DEFAULT false,
-  application_status VARCHAR(50) DEFAULT 'pending', -- 'pending', 'approved', 'rejected', 'admitted'
-  admission_status VARCHAR(50), -- 'accepted', 'declined'
-  applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  decision_date TIMESTAMP,
-  decided_by BIGINT REFERENCES users(id),
-  
-  CONSTRAINT decision_date_after_applied CHECK (decision_date IS NULL OR decision_date >= applied_at)
-);
-
-CREATE INDEX idx_admissions_institution ON admissions(institution_id);
-CREATE INDEX idx_admissions_status ON admissions(application_status);
-```
-
-### 10. `student_guardians`
-Student emergency contacts and guardians
-
-```sql
-CREATE TABLE student_guardians (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  student_id BIGINT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-  guardian_type VARCHAR(50) NOT NULL, -- 'parent', 'guardian', 'emergency_contact'
-  full_name VARCHAR(200) NOT NULL,
-  relationship VARCHAR(100),
-  phone VARCHAR(20),
-  email VARCHAR(255),
-  address TEXT,
-  is_primary BOOLEAN DEFAULT false,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX idx_guardians_student ON student_guardians(student_id);
-```
-
----
-
-## Phase 4 — Academic Structure
-
-### 11. `programmes`
-Degree programmes (Bachelor of Medicine, BSc Computer Science)
-
-```sql
-CREATE TABLE programmes (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  institution_id BIGINT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
-  department_id BIGINT NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
-  name VARCHAR(200) NOT NULL, -- 'Bachelor of Medicine'
-  code VARCHAR(50) NOT NULL, -- 'MBBS', 'BTECH-CS'
-  duration_years INT NOT NULL, -- 4, 5, 6
-  qualification_level VARCHAR(50), -- 'undergraduate', 'postgraduate', 'diploma'
+  -- Status
+  enrollment_status VARCHAR(50) DEFAULT 'active', -- "active", "graduated", "suspended", "withdrawn"
   is_active BOOLEAN DEFAULT true,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   
-  CONSTRAINT unique_programme UNIQUE(institution_id, code)
+  -- Photo & Documents
+  profile_photo_url VARCHAR(512),
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  created_by UUID,
+  
+  CONSTRAINT valid_email CHECK (email ~ '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}$'),
+  CONSTRAINT valid_level CHECK (level IN (100, 200, 300, 400, 500))
 );
 
-CREATE INDEX idx_programmes_institution ON programmes(institution_id);
-CREATE INDEX idx_programmes_department ON programmes(department_id);
+CREATE INDEX idx_students_enrollment_number ON students(enrollment_number);
+CREATE INDEX idx_students_institution_id ON students(institution_id);
+CREATE INDEX idx_students_department_id ON students(department_id);
+CREATE INDEX idx_students_level ON students(level);
+CREATE INDEX idx_students_status ON students(enrollment_status);
 ```
 
-### 12. `levels`
-Year/Level of study (100-level, 200-level, etc.)
+#### 2. **student_profiles** — Extended student information
 
 ```sql
-CREATE TABLE levels (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  programme_id BIGINT NOT NULL REFERENCES programmes(id) ON DELETE CASCADE,
-  level_number INT NOT NULL, -- 100, 200, 300, 400
-  level_code VARCHAR(50), -- '100L', '200L'
-  title VARCHAR(100), -- 'Year 1', 'Second Year'
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+CREATE TABLE student_profiles (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   
-  CONSTRAINT unique_level_per_programme UNIQUE(programme_id, level_number)
+  student_id UUID NOT NULL UNIQUE REFERENCES students(id) ON DELETE CASCADE,
+  
+  -- Guardian Info
+  guardian_name VARCHAR(255),
+  guardian_email VARCHAR(255),
+  guardian_phone VARCHAR(20),
+  guardian_relationship VARCHAR(50),
+  
+  -- Medical Info
+  blood_group VARCHAR(5),
+  allergies TEXT,
+  medical_conditions TEXT,
+  emergency_contact_name VARCHAR(255),
+  emergency_contact_phone VARCHAR(20),
+  
+  -- Academic History (Previous)
+  previous_institution VARCHAR(255),
+  previous_qualification VARCHAR(255),
+  previous_gpa DECIMAL(3, 2),
+  
+  -- Extracurricular Activities
+  sports TEXT, -- JSON array
+  clubs TEXT, -- JSON array
+  awards TEXT, -- JSON array
+  
+  -- Additional Notes
+  special_needs TEXT,
+  scholarship_info TEXT,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
 );
 
-CREATE INDEX idx_levels_programme ON levels(programme_id);
+CREATE INDEX idx_student_profiles_student_id ON student_profiles(student_id);
+```
+
+#### 3. **student_audit_logs** — Student record changes
+
+```sql
+CREATE TABLE student_audit_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID NOT NULL,
+  student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  user_id UUID, -- Who made the change
+  
+  -- Event Details
+  action VARCHAR(50) NOT NULL, -- "CREATE", "UPDATE", "DELETE", "REGISTER", "GRADUATE"
+  entity VARCHAR(100), -- "student", "profile", "enrollment"
+  
+  -- Data Changes
+  old_values JSONB,
+  new_values JSONB,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX idx_student_audit_logs_student_id ON student_audit_logs(student_id);
+CREATE INDEX idx_student_audit_logs_institution_id ON student_audit_logs(institution_id);
 ```
 
 ---
 
-## Phase 5 — Course Management
+### Phase 6: Course Management Module
 
-### 13. `courses`
-All academic courses
+#### 1. **departments** — Academic departments
+
+```sql
+CREATE TABLE departments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID NOT NULL,
+  
+  -- Department Details
+  name VARCHAR(255) NOT NULL,
+  abbreviation VARCHAR(20),
+  description TEXT,
+  hod_name VARCHAR(255), -- Head of Department
+  hod_email VARCHAR(255),
+  
+  -- Status
+  is_active BOOLEAN DEFAULT true,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  
+  UNIQUE(institution_id, name)
+);
+
+CREATE INDEX idx_departments_institution_id ON departments(institution_id);
+```
+
+#### 2. **courses** — Course catalog
 
 ```sql
 CREATE TABLE courses (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  institution_id BIGINT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
-  course_code VARCHAR(50) NOT NULL, -- 'MED101', 'CS502'
-  course_title VARCHAR(200) NOT NULL,
-  credit_units INT, -- 3, 4, 5
-  semester INT, -- 1 or 2
-  course_type VARCHAR(50), -- 'core', 'elective', 'laboratory', 'practical'
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID NOT NULL,
+  department_id UUID NOT NULL REFERENCES departments(id),
+  
+  -- Course Identification
+  course_code VARCHAR(20) UNIQUE NOT NULL, -- "CS101", "MATH201"
+  course_title VARCHAR(255) NOT NULL,
   description TEXT,
-  learning_outcomes TEXT,
-  prerequisites VARCHAR(255), -- comma-separated course codes
-  lecturer_id BIGINT REFERENCES users(id),
-  pass_mark INT DEFAULT 40,
+  
+  -- Academic Details
+  credit_units DECIMAL(3, 1) NOT NULL, -- e.g., 3.0, 4.0
+  level INTEGER NOT NULL, -- 100, 200, 300, 400
+  semester VARCHAR(20), -- "1", "2", "both"
+  
+  -- Classification
+  course_type VARCHAR(50), -- "core", "elective", "remedial"
+  is_practical BOOLEAN DEFAULT false,
+  
+  -- Status
   is_active BOOLEAN DEFAULT true,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   
-  CONSTRAINT unique_course_per_institution UNIQUE(institution_id, course_code)
-);
-
-CREATE INDEX idx_courses_institution ON courses(institution_id);
-CREATE INDEX idx_courses_lecturer ON courses(lecturer_id);
-```
-
-### 14. `course_enrollments`
-Student enrollment in courses
-
-```sql
-CREATE TABLE course_enrollments (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  course_id BIGINT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-  student_id BIGINT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-  academic_year VARCHAR(9), -- '2025/2026'
-  semester INT, -- 1 or 2
-  enrollment_status VARCHAR(50) DEFAULT 'enrolled', -- 'enrolled', 'withdrawn', 'completed'
-  enrolled_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  cgpa_contribution DECIMAL(5, 2), -- Impact on overall GPA
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
   
-  CONSTRAINT unique_enrollment UNIQUE(course_id, student_id, academic_year, semester)
+  CONSTRAINT valid_credit_units CHECK (credit_units > 0),
+  CONSTRAINT valid_level CHECK (level IN (100, 200, 300, 400, 500))
 );
 
-CREATE INDEX idx_enrollments_course ON course_enrollments(course_id);
-CREATE INDEX idx_enrollments_student ON course_enrollments(student_id);
+CREATE INDEX idx_courses_institution_id ON courses(institution_id);
+CREATE INDEX idx_courses_department_id ON courses(department_id);
+CREATE INDEX idx_courses_course_code ON courses(course_code);
+CREATE INDEX idx_courses_level ON courses(level);
 ```
 
----
-
-## Phase 6 — Grades & Results
-
-### 15. `grades`
-Course grades for students
+#### 3. **course_units** — Lecture, practical, tutorial hours
 
 ```sql
-CREATE TABLE grades (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  institution_id BIGINT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
-  course_id BIGINT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-  student_id BIGINT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-  academic_year VARCHAR(9),
-  semester INT,
-  continuous_assessment DECIMAL(5, 2), -- 0-30
-  exam_score DECIMAL(5, 2), -- 0-70
-  total_score DECIMAL(5, 2), -- 0-100 (computed)
-  letter_grade VARCHAR(2), -- A, B, C, D, F
-  grade_points DECIMAL(5, 2), -- 5.0, 4.0, 3.0, etc.
-  status VARCHAR(50) DEFAULT 'pending', -- 'pending', 'approved', 'submitted'
-  entered_by BIGINT REFERENCES users(id),
-  approved_by BIGINT REFERENCES users(id),
-  entered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  approved_at TIMESTAMP,
+CREATE TABLE course_units (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   
-  CONSTRAINT unique_grade UNIQUE(course_id, student_id, academic_year, semester),
-  CONSTRAINT valid_ca CHECK (continuous_assessment >= 0 AND continuous_assessment <= 30),
-  CONSTRAINT valid_exam CHECK (exam_score >= 0 AND exam_score <= 70)
-);
-
-CREATE INDEX idx_grades_student ON grades(student_id);
-CREATE INDEX idx_grades_course ON grades(course_id);
-CREATE INDEX idx_grades_status ON grades(status);
-```
-
-### 16. `results`
-Transcripts and academic performance
-
-```sql
-CREATE TABLE results (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  student_id BIGINT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-  academic_year VARCHAR(9) NOT NULL,
-  semester INT,
-  total_credits INT,
-  total_grade_points DECIMAL(10, 2),
-  gpa DECIMAL(5, 2), -- Semester GPA
-  cgpa DECIMAL(5, 2), -- Cumulative GPA
-  academic_standing VARCHAR(50), -- 'good', 'probation', 'suspension'
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  course_id UUID NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
   
-  CONSTRAINT unique_result UNIQUE(student_id, academic_year, semester)
-);
-
-CREATE INDEX idx_results_student ON results(student_id);
-```
-
----
-
-## Phase 7 — Attendance & Participation
-
-### 17. `class_sessions`
-Course class sessions/lectures
-
-```sql
-CREATE TABLE class_sessions (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  course_id BIGINT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-  session_date DATE NOT NULL,
-  session_time TIME,
-  duration_minutes INT,
-  location VARCHAR(100), -- room or venue
-  session_status VARCHAR(50) DEFAULT 'scheduled', -- 'scheduled', 'completed', 'cancelled'
-  conducted_by BIGINT REFERENCES users(id),
-  notes TEXT,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX idx_sessions_course ON class_sessions(course_id);
-CREATE INDEX idx_sessions_date ON class_sessions(session_date);
-```
-
-### 18. `attendance_records`
-Student attendance per class session
-
-```sql
-CREATE TABLE attendance_records (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  session_id BIGINT NOT NULL REFERENCES class_sessions(id) ON DELETE CASCADE,
-  student_id BIGINT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-  attendance_status VARCHAR(50) NOT NULL, -- 'present', 'absent', 'late', 'excused'
-  marked_by BIGINT REFERENCES users(id),
-  marked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  -- Unit Type & Hours
+  unit_type VARCHAR(50) NOT NULL, -- "lecture", "practical", "tutorial", "lab"
+  hours_per_week DECIMAL(4, 1),
+  total_weeks INTEGER,
   
-  CONSTRAINT unique_attendance UNIQUE(session_id, student_id)
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW()
 );
 
-CREATE INDEX idx_attendance_session ON attendance_records(session_id);
-CREATE INDEX idx_attendance_student ON attendance_records(student_id);
+CREATE INDEX idx_course_units_course_id ON course_units(course_id);
 ```
 
----
-
-## Phase 8 — Assessments & Examinations
-
-### 19. `assignments`
-Course assignments/tasks
+#### 4. **course_prerequisites** — Course dependencies
 
 ```sql
-CREATE TABLE assignments (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  course_id BIGINT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-  title VARCHAR(200) NOT NULL,
-  description TEXT,
-  due_date DATE NOT NULL,
-  total_marks INT,
-  weight_percentage DECIMAL(5, 2), -- Contribution to continuous assessment
-  created_by BIGINT REFERENCES users(id),
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX idx_assignments_course ON assignments(course_id);
-CREATE INDEX idx_assignments_due ON assignments(due_date);
-```
-
-### 20. `assignment_submissions`
-Student submissions for assignments
-
-```sql
-CREATE TABLE assignment_submissions (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  assignment_id BIGINT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
-  student_id BIGINT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-  submission_date TIMESTAMP NOT NULL,
-  file_url TEXT,
-  marks_obtained INT,
-  feedback TEXT,
-  graded_by BIGINT REFERENCES users(id),
-  graded_at TIMESTAMP,
-  status VARCHAR(50) DEFAULT 'submitted', -- 'submitted', 'graded', 'approved'
+CREATE TABLE course_prerequisites (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   
-  CONSTRAINT unique_submission UNIQUE(assignment_id, student_id),
-  CONSTRAINT valid_marks CHECK (marks_obtained >= 0)
-);
-
-CREATE INDEX idx_submissions_assignment ON assignment_submissions(assignment_id);
-CREATE INDEX idx_submissions_student ON assignment_submissions(student_id);
-```
-
-### 21. `examinations`
-Exam/Test definitions
-
-```sql
-CREATE TABLE examinations (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  course_id BIGINT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-  exam_type VARCHAR(50), -- 'midterm', 'final', 'practical', 'viva'
-  exam_date DATE,
-  start_time TIME,
-  duration_minutes INT,
-  total_marks INT,
-  location VARCHAR(100),
-  invigilator_id BIGINT REFERENCES users(id),
-  status VARCHAR(50) DEFAULT 'scheduled',
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX idx_exams_course ON examinations(course_id);
-CREATE INDEX idx_exams_date ON examinations(exam_date);
-```
-
-### 22. `exam_scores`
-Student exam scores
-
-```sql
-CREATE TABLE exam_scores (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  examination_id BIGINT NOT NULL REFERENCES examinations(id) ON DELETE CASCADE,
-  student_id BIGINT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-  marks_obtained INT,
-  remarks TEXT,
-  entered_by BIGINT REFERENCES users(id),
-  entered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  course_id UUID NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+  prerequisite_course_id UUID NOT NULL REFERENCES courses(id),
   
-  CONSTRAINT unique_exam_score UNIQUE(examination_id, student_id),
-  CONSTRAINT valid_exam_marks CHECK (marks_obtained >= 0)
-);
-
-CREATE INDEX idx_exam_scores_exam ON exam_scores(examination_id);
-CREATE INDEX idx_exam_scores_student ON exam_scores(student_id);
-```
-
----
-
-## Phase 9 — Practicum & Clinical Postings
-
-### 23. `practicum_sites`
-Hospital, clinics, or industry sites for practicum
-
-```sql
-CREATE TABLE practicum_sites (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  institution_id BIGINT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
-  site_name VARCHAR(200) NOT NULL, -- 'University Hospital', 'XYZ Industry'
-  site_type VARCHAR(50), -- 'hospital', 'clinic', 'industry', 'laboratory'
-  location VARCHAR(255),
-  contact_person VARCHAR(200),
-  contact_email VARCHAR(255),
-  contact_phone VARCHAR(20),
-  capacity INT, -- max students
-  supervisor_id BIGINT REFERENCES users(id),
+  -- Minimum Grade Required (optional)
+  min_grade_required VARCHAR(2), -- "C", "B", "A"
+  
+  -- Status
   is_active BOOLEAN DEFAULT true,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX idx_sites_institution ON practicum_sites(institution_id);
-```
-
-### 24. `practicum_postings`
-Student practicum assignments
-
-```sql
-CREATE TABLE practicum_postings (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  student_id BIGINT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-  practicum_site_id BIGINT NOT NULL REFERENCES practicum_sites(id) ON DELETE CASCADE,
-  start_date DATE NOT NULL,
-  end_date DATE NOT NULL,
-  hours_required INT,
-  hours_completed INT DEFAULT 0,
-  supervisor_feedback TEXT,
-  completion_status VARCHAR(50) DEFAULT 'ongoing', -- 'ongoing', 'completed', 'failed'
-  rating DECIMAL(5, 2),
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   
-  CONSTRAINT valid_dates CHECK (end_date >= start_date)
+  UNIQUE(course_id, prerequisite_course_id)
 );
 
-CREATE INDEX idx_postings_student ON practicum_postings(student_id);
-CREATE INDEX idx_postings_site ON practicum_postings(practicum_site_id);
-```
-
-### 25. `practicum_logbooks`
-Daily practicum activity logs
-
-```sql
-CREATE TABLE practicum_logbooks (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  posting_id BIGINT NOT NULL REFERENCES practicum_postings(id) ON DELETE CASCADE,
-  activity_date DATE NOT NULL,
-  activity_description TEXT NOT NULL,
-  hours_logged INT,
-  supervisor_verified BOOLEAN DEFAULT false,
-  verified_by BIGINT REFERENCES users(id),
-  verified_at TIMESTAMP,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX idx_logbooks_posting ON practicum_logbooks(posting_id);
-CREATE INDEX idx_logbooks_date ON practicum_logbooks(activity_date);
+CREATE INDEX idx_course_prerequisites_course_id ON course_prerequisites(course_id);
 ```
 
 ---
 
-## Phase 10 — Payment & Billing
+### Phase 7: Fee Processing & Billing Module
 
-### 26. `fee_structures`
-Tuition and fee schedules per institution
+#### 1. **fee_structures** — Institutional fee schedules
 
 ```sql
 CREATE TABLE fee_structures (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  institution_id BIGINT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
-  fee_type VARCHAR(50) NOT NULL, -- 'tuition', 'registration', 'accommodation', 'examination'
-  academic_year VARCHAR(9),
-  level INT, -- 100-level, 200-level, etc.
-  amount DECIMAL(12, 2) NOT NULL,
-  currency VARCHAR(3) DEFAULT 'NGN',
-  payment_deadline DATE,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   
-  CONSTRAINT unique_fee_structure UNIQUE(institution_id, fee_type, academic_year, level)
+  institution_id UUID NOT NULL,
+  department_id UUID REFERENCES departments(id),
+  
+  -- Fee Details
+  academic_year VARCHAR(9), -- "2024/2025"
+  semester VARCHAR(20), -- "1", "2", "both"
+  level INTEGER, -- 100, 200, 300, 400
+  
+  -- Fee Types & Amounts
+  tuition_fee DECIMAL(12, 2) NOT NULL,
+  acceptance_fee DECIMAL(12, 2) DEFAULT 0,
+  facility_fee DECIMAL(12, 2) DEFAULT 0,
+  registration_fee DECIMAL(12, 2) DEFAULT 0,
+  exam_fee DECIMAL(12, 2) DEFAULT 0,
+  other_fees DECIMAL(12, 2) DEFAULT 0,
+  
+  -- Total
+  total_amount DECIMAL(12, 2) GENERATED ALWAYS AS 
+    (tuition_fee + acceptance_fee + facility_fee + registration_fee + exam_fee + other_fees) STORED,
+  
+  -- Status & Dates
+  is_active BOOLEAN DEFAULT true,
+  effective_date DATE,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  
+  UNIQUE(institution_id, department_id, academic_year, semester, level)
 );
 
-CREATE INDEX idx_fee_structures_institution ON fee_structures(institution_id);
+CREATE INDEX idx_fee_structures_institution_id ON fee_structures(institution_id);
+CREATE INDEX idx_fee_structures_department_id ON fee_structures(department_id);
+CREATE INDEX idx_fee_structures_level ON fee_structures(level);
 ```
 
-### 27. `invoices`
-Student billing invoices
+#### 2. **fee_invoices** — Student billing records
 
 ```sql
-CREATE TABLE invoices (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  institution_id BIGINT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
-  student_id BIGINT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-  invoice_number VARCHAR(50) NOT NULL UNIQUE,
+CREATE TABLE fee_invoices (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID NOT NULL,
+  student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  
+  -- Invoice Details
+  invoice_number VARCHAR(50) UNIQUE NOT NULL, -- "INV-2024-0001"
   academic_year VARCHAR(9),
+  semester VARCHAR(20),
+  
+  -- Amounts
+  principal_amount DECIMAL(12, 2) NOT NULL,
+  discount_amount DECIMAL(12, 2) DEFAULT 0,
+  amount_due DECIMAL(12, 2) NOT NULL,
+  amount_paid DECIMAL(12, 2) DEFAULT 0,
+  balance DECIMAL(12, 2) GENERATED ALWAYS AS (amount_due - amount_paid) STORED,
+  
+  -- Dates
   invoice_date DATE NOT NULL,
-  due_date DATE,
-  subtotal DECIMAL(12, 2),
-  taxes DECIMAL(12, 2),
-  total_amount DECIMAL(12, 2) NOT NULL,
-  amount_paid DECIMAL(12, 2) DEFAULT 0.00,
-  payment_status VARCHAR(50) DEFAULT 'unpaid', -- 'unpaid', 'partial', 'paid'
-  notes TEXT,
-  created_by BIGINT REFERENCES users(id),
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  due_date DATE NOT NULL,
   
-  CONSTRAINT valid_amount CHECK (total_amount > 0),
-  CONSTRAINT valid_payment_status CHECK (amount_paid >= 0 AND amount_paid <= total_amount)
-);
-
-CREATE INDEX idx_invoices_student ON invoices(student_id);
-CREATE INDEX idx_invoices_status ON invoices(payment_status);
-```
-
-### 28. `payments`
-Payment transactions
-
-```sql
-CREATE TABLE payments (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  invoice_id BIGINT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
-  payment_method VARCHAR(50), -- 'bank_transfer', 'card', 'cash', 'cheque'
-  amount_paid DECIMAL(12, 2) NOT NULL,
-  payment_reference VARCHAR(100),
-  payment_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  received_by BIGINT REFERENCES users(id),
-  status VARCHAR(50) DEFAULT 'completed', -- 'pending', 'completed', 'failed', 'refunded'
+  -- Status
+  status VARCHAR(50) DEFAULT 'pending', -- "pending", "partial", "paid", "overdue", "cancelled"
+  paid_date DATE,
   
-  CONSTRAINT valid_payment_amount CHECK (amount_paid > 0)
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
 );
 
-CREATE INDEX idx_payments_invoice ON payments(invoice_id);
+CREATE INDEX idx_fee_invoices_institution_id ON fee_invoices(institution_id);
+CREATE INDEX idx_fee_invoices_student_id ON fee_invoices(student_id);
+CREATE INDEX idx_fee_invoices_invoice_number ON fee_invoices(invoice_number);
+CREATE INDEX idx_fee_invoices_status ON fee_invoices(status);
 ```
 
-### 29. `receipts`
-Payment receipts (printed/digital)
+#### 3. **fee_exceptions** — Scholarships, waivers, exemptions
 
 ```sql
-CREATE TABLE receipts (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  payment_id BIGINT NOT NULL REFERENCES payments(id) ON DELETE CASCADE,
-  receipt_number VARCHAR(50) NOT NULL UNIQUE,
-  receipt_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  total_amount DECIMAL(12, 2),
-  receipt_status VARCHAR(50) DEFAULT 'issued', -- 'issued', 'voided'
-  printed_at TIMESTAMP,
-  pdf_url TEXT
+CREATE TABLE fee_exceptions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID NOT NULL,
+  student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  
+  -- Exception Type
+  exception_type VARCHAR(50) NOT NULL, -- "scholarship", "waiver", "exemption", "discount"
+  reason VARCHAR(255),
+  
+  -- Amount & Status
+  amount DECIMAL(12, 2) NOT NULL,
+  percentage DECIMAL(5, 2), -- Percentage waiver
+  status VARCHAR(50) DEFAULT 'active', -- "active", "expired", "cancelled"
+  
+  -- Dates
+  effective_date DATE,
+  expiry_date DATE,
+  
+  -- Approval
+  approved_by UUID,
+  approved_at TIMESTAMP,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
 );
 
-CREATE INDEX idx_receipts_payment ON receipts(payment_id);
+CREATE INDEX idx_fee_exceptions_institution_id ON fee_exceptions(institution_id);
+CREATE INDEX idx_fee_exceptions_student_id ON fee_exceptions(student_id);
 ```
 
----
-
-## Phase 11 — Notifications & Communication
-
-### 30. `notifications`
-System notifications (email, SMS, in-app)
+#### 4. **fee_policies** — Institution fee rules
 
 ```sql
-CREATE TABLE notifications (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  notification_type VARCHAR(100), -- 'grade_released', 'payment_due', 'assignment_deadline'
-  title VARCHAR(200),
-  message TEXT,
-  read_at TIMESTAMP,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX idx_notifications_user ON notifications(user_id);
-CREATE INDEX idx_notifications_read ON notifications(read_at);
-```
-
-### 31. `email_logs`
-Email sending history
-
-```sql
-CREATE TABLE email_logs (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  recipient_email VARCHAR(255),
-  subject VARCHAR(255),
-  body TEXT,
-  sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  delivery_status VARCHAR(50), -- 'sent', 'failed', 'bounced'
-  error_message TEXT
-);
-
-CREATE INDEX idx_emails_sent ON email_logs(sent_at);
-```
-
----
-
-## Phase 12 — Reports & Analytics
-
-### 32. `academic_reports`
-Institutional academic analytics
-
-```sql
-CREATE TABLE academic_reports (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  institution_id BIGINT NOT NULL REFERENCES institutions(id),
+CREATE TABLE fee_policies (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID NOT NULL,
+  
+  -- Policy Details
+  policy_name VARCHAR(255) NOT NULL,
   academic_year VARCHAR(9),
-  programme_id BIGINT,
-  report_type VARCHAR(100), -- 'enrollment', 'performance', 'graduition'
-  data JSONB, -- {total_enrolled, avg_gpa, pass_rate, ...}
-  generated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  generated_by BIGINT REFERENCES users(id)
+  
+  -- Dates
+  payment_deadline DATE,
+  late_payment_date DATE,
+  
+  -- Late Fees
+  late_fee_percentage DECIMAL(5, 2) DEFAULT 0, -- Monthly penalty %
+  late_fee_amount DECIMAL(12, 2) DEFAULT 0, -- Fixed penalty
+  
+  -- Rules
+  allow_installment BOOLEAN DEFAULT false,
+  installment_count INTEGER DEFAULT 1,
+  allow_late_payment BOOLEAN DEFAULT false,
+  
+  -- Status
+  is_active BOOLEAN DEFAULT true,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  
+  UNIQUE(institution_id, academic_year)
 );
 
-CREATE INDEX idx_reports_institution ON academic_reports(institution_id);
+CREATE INDEX idx_fee_policies_institution_id ON fee_policies(institution_id);
 ```
 
 ---
 
-## Phase 13 — Transcripts & Certificates
+### Phase 8: Enrollment & Registration System
 
-### 33. `transcripts`
-Academic transcripts for students
+#### 1. **enrollment_periods** — Registration windows per institution
+
+```sql
+CREATE TABLE enrollment_periods (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID NOT NULL,
+  
+  -- Period Identification
+  academic_year VARCHAR(9) NOT NULL, -- "2024/2025"
+  semester VARCHAR(20) NOT NULL, -- "1", "2"
+  
+  -- Dates
+  registration_open_date DATE NOT NULL,
+  registration_close_date DATE NOT NULL,
+  course_add_deadline DATE,
+  course_drop_deadline DATE,
+  
+  -- Status
+  status VARCHAR(50) DEFAULT 'planning', -- "planning", "open", "closed", "archived"
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  
+  UNIQUE(institution_id, academic_year, semester)
+);
+
+CREATE INDEX idx_enrollment_periods_institution_id ON enrollment_periods(institution_id);
+```
+
+#### 2. **course_registrations** — Student course selections
+
+```sql
+CREATE TABLE course_registrations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID NOT NULL,
+  student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  course_id UUID NOT NULL REFERENCES courses(id),
+  enrollment_period_id UUID NOT NULL REFERENCES enrollment_periods(id),
+  
+  -- Registration Details
+  registration_date DATE NOT NULL,
+  grade VARCHAR(2), -- "A", "B", "C", "D", "F"
+  gpa_points DECIMAL(3, 2),
+  
+  -- Status
+  status VARCHAR(50) DEFAULT 'registered', -- "registered", "dropped", "completed", "audit"
+  
+  -- Dates
+  dropped_date DATE,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  
+  UNIQUE(student_id, course_id, enrollment_period_id)
+);
+
+CREATE INDEX idx_course_registrations_institution_id ON course_registrations(institution_id);
+CREATE INDEX idx_course_registrations_student_id ON course_registrations(student_id);
+CREATE INDEX idx_course_registrations_course_id ON course_registrations(course_id);
+CREATE INDEX idx_course_registrations_status ON course_registrations(status);
+```
+
+#### 3. **course_caps** — Course enrollment limits
+
+```sql
+CREATE TABLE course_caps (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  enrollment_period_id UUID NOT NULL REFERENCES enrollment_periods(id),
+  course_id UUID NOT NULL REFERENCES courses(id),
+  
+  -- Capacity
+  max_students INTEGER NOT NULL,
+  waitlist_enabled BOOLEAN DEFAULT false,
+  max_waitlist INTEGER DEFAULT 10,
+  
+  -- Current Status (denormalized for performance)
+  current_enrollment INTEGER DEFAULT 0,
+  current_waitlist INTEGER DEFAULT 0,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  
+  UNIQUE(enrollment_period_id, course_id)
+);
+
+CREATE INDEX idx_course_caps_enrollment_period_id ON course_caps(enrollment_period_id);
+CREATE INDEX idx_course_caps_course_id ON course_caps(course_id);
+```
+
+---
+
+### Phase 9: Grade Entry & Management Module
+
+#### 1. **grades** — Student course grades
+
+```sql
+CREATE TABLE grades (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID NOT NULL,
+  student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  course_id UUID NOT NULL REFERENCES courses(id),
+  enrollment_period_id UUID NOT NULL REFERENCES enrollment_periods(id),
+  
+  -- Score & Grade
+  raw_score DECIMAL(5, 2), -- 0-100
+  grade_letter VARCHAR(2), -- "A", "B", "C", "D", "F"
+  gpa_points DECIMAL(3, 2), -- 4.0 scale
+  
+  -- Status
+  status VARCHAR(50) DEFAULT 'pending', -- "pending", "submitted", "locked", "final"
+  
+  -- Entry Info
+  entered_by UUID, -- Lecturer ID
+  entered_date DATE,
+  
+  -- Dispute Info
+  is_disputed BOOLEAN DEFAULT false,
+  dispute_date DATE,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  
+  UNIQUE(student_id, course_id, enrollment_period_id)
+);
+
+CREATE INDEX idx_grades_institution_id ON grades(institution_id);
+CREATE INDEX idx_grades_student_id ON grades(student_id);
+CREATE INDEX idx_grades_course_id ON grades(course_id);
+CREATE INDEX idx_grades_status ON grades(status);
+```
+
+#### 2. **grade_policies** — Institutional grade scales
+
+```sql
+CREATE TABLE grade_policies (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID NOT NULL,
+  
+  -- Policy Details
+  policy_name VARCHAR(255) NOT NULL,
+  academic_year VARCHAR(9),
+  
+  -- Grade Scale (JSON for flexibility)
+  grade_scale JSONB NOT NULL DEFAULT '{
+    "A": {"min": 90, "max": 100, "points": 4.0},
+    "B": {"min": 80, "max": 89, "points": 3.0},
+    "C": {"min": 70, "max": 79, "points": 2.0},
+    "D": {"min": 60, "max": 69, "points": 1.0},
+    "F": {"min": 0, "max": 59, "points": 0.0}
+  }',
+  
+  -- GPA Calculation
+  pass_grade VARCHAR(2) DEFAULT 'D', -- Minimum passing grade
+  gpa_calculation_method VARCHAR(50) DEFAULT 'weighted', -- "weighted", "simple"
+  
+  -- Status
+  is_active BOOLEAN DEFAULT true,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  
+  UNIQUE(institution_id, academic_year)
+);
+
+CREATE INDEX idx_grade_policies_institution_id ON grade_policies(institution_id);
+```
+
+#### 3. **grade_disputes** — Grade challenge workflow
+
+```sql
+CREATE TABLE grade_disputes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID NOT NULL,
+  student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  grade_id UUID NOT NULL REFERENCES grades(id),
+  
+  -- Dispute Details
+  reason TEXT NOT NULL,
+  evidence_url VARCHAR(512),
+  
+  -- Status & Resolution
+  status VARCHAR(50) DEFAULT 'pending', -- "pending", "reviewing", "approved", "rejected", "resolved"
+  
+  -- Dates
+  submitted_date DATE,
+  resolved_date DATE,
+  
+  -- Resolution
+  resolved_by UUID, -- Admin/Lecturer ID
+  resolution_notes TEXT,
+  new_grade VARCHAR(2),
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX idx_grade_disputes_institution_id ON grade_disputes(institution_id);
+CREATE INDEX idx_grade_disputes_student_id ON grade_disputes(student_id);
+CREATE INDEX idx_grade_disputes_status ON grade_disputes(status);
+```
+
+#### 4. **transcripts** — Student academic records
 
 ```sql
 CREATE TABLE transcripts (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  student_id BIGINT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-  transcript_number VARCHAR(50) UNIQUE,
-  issue_date DATE DEFAULT CURRENT_DATE,
-  authorized_by BIGINT REFERENCES users(id),
-  pdf_url TEXT,
-  status VARCHAR(50) DEFAULT 'generated',
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX idx_transcripts_student ON transcripts(student_id);
-```
-
-### 34. `certificates`
-Graduation and completion certificates
-
-```sql
-CREATE TABLE certificates (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  uuid UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  student_id BIGINT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-  programme_id BIGINT NOT NULL REFERENCES programmes(id),
-  certificate_type VARCHAR(50), -- 'degree', 'diploma', 'completion'
-  issue_date DATE DEFAULT CURRENT_DATE,
-  certificate_number VARCHAR(50) UNIQUE,
-  pdf_url TEXT,
-  signature_authorized_by BIGINT REFERENCES users(id),
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX idx_certificates_student ON certificates(student_id);
-```
-
----
-
-## Multi-Institution Federation
-
-### 35. `institution_networks`
-Network of institutions for data sharing
-
-```sql
-CREATE TABLE institution_networks (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  network_name VARCHAR(200),
-  description TEXT,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-```
-
-### 36. `network_members`
-Institutions within a network
-
-```sql
-CREATE TABLE network_members (
-  id BIGINT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
-  network_id BIGINT NOT NULL REFERENCES institution_networks(id),
-  institution_id BIGINT NOT NULL REFERENCES institutions(id),
-  joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   
-  CONSTRAINT unique_network_member UNIQUE(network_id, institution_id)
+  institution_id UUID NOT NULL,
+  student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  
+  -- Transcript Details
+  transcript_date DATE NOT NULL,
+  cumulative_gpa DECIMAL(3, 2),
+  total_credits DECIMAL(6, 1),
+  
+  -- Academic Standing
+  academic_standing VARCHAR(50), -- "good", "warning", "probation", "suspended"
+  
+  -- Content (JSON for flexibility)
+  transcript_data JSONB, -- Array of semesters with courses and grades
+  
+  -- Signature & Verification
+  signature_required BOOLEAN DEFAULT true,
+  signed_by UUID, -- Registrar
+  signed_date DATE,
+  official_seal_applied BOOLEAN DEFAULT false,
+  
+  -- Document
+  pdf_url VARCHAR(512),
+  
+  -- Status
+  is_active BOOLEAN DEFAULT true,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
 );
+
+CREATE INDEX idx_transcripts_institution_id ON transcripts(institution_id);
+CREATE INDEX idx_transcripts_student_id ON transcripts(student_id);
 ```
 
 ---
 
-## Audit & System Tables
+### Phase 10: Payment Gateway Integration
 
-### 37. `migrations`
-Prisma migration history
+#### 1. **payment_gateway_configs** — Payment provider settings per institution
 
 ```sql
-CREATE TABLE migrations (
-  id SERIAL PRIMARY KEY,
-  checksum VARCHAR(64),
-  finished_at TIMESTAMP,
-  execution_time BIGINT,
-  success BOOLEAN
+CREATE TABLE payment_gateway_configs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID NOT NULL UNIQUE REFERENCES institutions(id),
+  
+  -- Provider Details
+  provider_name VARCHAR(100) NOT NULL, -- "paystack", "flutterwave", "stripe"
+  provider_type VARCHAR(50), -- "payment", "wallet", "mobile_money"
+  
+  -- Credentials (encrypted)
+  public_key VARCHAR(512),
+  secret_key VARCHAR(512), -- Encrypted
+  merchant_id VARCHAR(255),
+  account_id VARCHAR(255),
+  
+  -- Configuration
+  is_active BOOLEAN DEFAULT true,
+  test_mode BOOLEAN DEFAULT true,
+  
+  -- Features
+  supports_recurring BOOLEAN DEFAULT false,
+  supports_split_payment BOOLEAN DEFAULT false,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
 );
+
+CREATE INDEX idx_payment_gateway_configs_institution_id ON payment_gateway_configs(institution_id);
+```
+
+#### 2. **payments** — Payment transactions
+
+```sql
+CREATE TABLE payments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID NOT NULL,
+  student_id UUID NOT NULL REFERENCES students(id),
+  fee_invoice_id UUID REFERENCES fee_invoices(id),
+  
+  -- Payment Reference
+  reference_number VARCHAR(100) UNIQUE NOT NULL, -- From gateway
+  invoice_number VARCHAR(50),
+  
+  -- Amount
+  amount DECIMAL(12, 2) NOT NULL,
+  currency VARCHAR(3) DEFAULT 'NGN',
+  
+  -- Status
+  status VARCHAR(50) DEFAULT 'pending', -- "pending", "processing", "successful", "failed", "cancelled"
+  
+  -- Payment Details
+  payment_method VARCHAR(50), -- "card", "bank_transfer", "wallet", "mobile_money"
+  payment_channel VARCHAR(100), -- "paystack", "flutterwave"
+  
+  -- Dates
+  initiated_at TIMESTAMP,
+  completed_at TIMESTAMP,
+  
+  -- Error Handling
+  failure_reason VARCHAR(255),
+  retry_count INTEGER DEFAULT 0,
+  next_retry_at TIMESTAMP,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX idx_payments_institution_id ON payments(institution_id);
+CREATE INDEX idx_payments_student_id ON payments(student_id);
+CREATE INDEX idx_payments_reference_number ON payments(reference_number);
+CREATE INDEX idx_payments_status ON payments(status);
+```
+
+#### 3. **payment_methods** — Student saved payment methods
+
+```sql
+CREATE TABLE payment_methods (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  student_id UUID NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  
+  -- Method Details
+  method_type VARCHAR(50) NOT NULL, -- "card", "bank_account", "wallet"
+  method_token VARCHAR(512), -- Tokenized from gateway
+  
+  -- Card Details (if applicable, masked)
+  card_last_four VARCHAR(4),
+  card_brand VARCHAR(50), -- "Visa", "Mastercard"
+  card_expiry_month INTEGER,
+  card_expiry_year INTEGER,
+  
+  -- Bank Details (if applicable, masked)
+  bank_name VARCHAR(255),
+  account_number_last_four VARCHAR(4),
+  
+  -- Status
+  is_default BOOLEAN DEFAULT false,
+  is_active BOOLEAN DEFAULT true,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX idx_payment_methods_student_id ON payment_methods(student_id);
+```
+
+#### 4. **payment_settlements** — Daily/weekly settlement records
+
+```sql
+CREATE TABLE payment_settlements (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  
+  institution_id UUID NOT NULL,
+  
+  -- Settlement Period
+  settlement_date DATE NOT NULL,
+  settlement_period VARCHAR(50), -- "daily", "weekly", "monthly"
+  
+  -- Summary
+  total_transactions INTEGER,
+  total_amount DECIMAL(12, 2),
+  total_successful DECIMAL(12, 2) DEFAULT 0,
+  total_failed DECIMAL(12, 2) DEFAULT 0,
+  
+  -- Settlement Details
+  gateway_charge DECIMAL(12, 2) DEFAULT 0,
+  institutional_charge DECIMAL(12, 2) DEFAULT 0,
+  net_amount DECIMAL(12, 2) GENERATED ALWAYS AS 
+    (total_successful - gateway_charge - institutional_charge) STORED,
+  
+  -- Documents
+  settlement_report_url VARCHAR(512),
+  
+  -- Status
+  status VARCHAR(50) DEFAULT 'pending', -- "pending", "settled", "reconciled"
+  settled_date DATE,
+  
+  -- Metadata
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX idx_payment_settlements_institution_id ON payment_settlements(institution_id);
+CREATE INDEX idx_payment_settlements_settlement_date ON payment_settlements(settlement_date);
 ```
 
 ---
 
-## Summary
+## Database Migration Order
 
-- **Total Tables**: 37 core tables
-- **Key Focus**: 100% school/education-only
-- **NO Hospital/Clinical Content**: Zero references to patients, doctors, hospitals, pharmacy, vitals, prescriptions, etc.
-- **Multi-Tenant**: All tables scoped to `institution_id`
-- **Audit Trail**: Complete immutable audit logging for financial & academic records
-- **Ready for**: Express.js + Prisma schema implementation
+### Phase 1-4: Foundation (Weeks 1-5)
 
-All tables are fully normalized for academic record management with proper foreign keys, constraints, and indexes.
+```bash
+# Migration 1: Platform Database Setup
+1. Create institutions table
+2. Create domains table
+3. Create subscriptions table
+4. Create platform_users table
+5. Create audit_logs table
+6. Create settings table
+7. Create roles and permissions tables
+
+# Migration 2: Initial Data
+1. Insert default roles
+2. Insert default permissions
+3. Insert default settings
+```
+
+### Phase 5: Student Management (Post-foundation)
+
+```bash
+# Migration 3: Student Tables
+1. Create departments table
+2. Create students table
+3. Create student_profiles table
+4. Create student_audit_logs table
+```
+
+### Phase 6: Course Management (Post-foundation)
+
+```bash
+# Migration 4: Course Tables
+1. Create courses table
+2. Create course_units table
+3. Create course_prerequisites table
+```
+
+### Phase 7: Fee Processing (Post-foundation)
+
+```bash
+# Migration 5: Fee Tables
+1. Create fee_structures table
+2. Create fee_invoices table
+3. Create fee_exceptions table
+4. Create fee_policies table
+```
+
+### Phase 8: Enrollment & Registration (Post-foundation)
+
+```bash
+# Migration 6: Enrollment Tables
+1. Create enrollment_periods table
+2. Create course_registrations table
+3. Create course_caps table
+```
+
+### Phase 9: Grade Management (Post-foundation)
+
+```bash
+# Migration 7: Grade Tables
+1. Create grades table
+2. Create grade_policies table
+3. Create grade_disputes table
+4. Create transcripts table
+```
+
+### Phase 10: Payment Gateway (Post-foundation)
+
+```bash
+# Migration 8: Payment Tables
+1. Create payment_gateway_configs table
+2. Create payments table
+3. Create payment_methods table
+4. Create payment_settlements table
+```
+
+---
+
+## Data Relationships Summary
+
+### Cross-Institution Isolation
+
+```
+Platform DB
+└── institutions
+    └── domains
+    └── subscriptions
+    
+Tenant DB (per institution)
+├── departments
+├── courses
+│   ├── course_units
+│   └── course_prerequisites
+├── students
+│   ├── student_profiles
+│   └── student_audit_logs
+├── enrollment_periods
+├── course_registrations
+├── course_caps
+├── grades
+│   ├── grade_policies
+│   └── grade_disputes
+├── fee_structures
+├── fee_invoices
+├── fee_exceptions
+├── fee_policies
+├── payment_gateway_configs
+├── payments
+├── payment_methods
+└── payment_settlements
+```
+
+### Key Constraints
+
+1. **Multi-tenancy**: Every query filters by `institution_id`
+2. **Referential Integrity**: Foreign keys enforce relationships
+3. **Uniqueness**: Course codes, enrollment numbers, invoice numbers are institution-scoped
+4. **Calculated Fields**: Balances, totals use generated columns
+5. **Audit Trail**: All changes logged via audit_logs
+
+---
+
+## Performance Optimization
+
+### Indexes for Common Queries
+
+- Student lookup by enrollment number
+- Course lookup by level & department
+- Invoice lookup by student & academic year
+- Grade lookup by student & semester
+- Payment lookup by reference number
+- Enrollment period lookup by institution & year
+
+### Query Patterns
+
+```sql
+-- Get all students in institution (with pagination)
+SELECT * FROM students 
+WHERE institution_id = $1 
+ORDER BY created_at DESC 
+LIMIT 50 OFFSET 0;
+
+-- Get student's current courses
+SELECT c.* FROM course_registrations cr
+JOIN courses c ON cr.course_id = c.id
+WHERE cr.student_id = $1 
+  AND cr.enrollment_period_id = $2
+  AND cr.status = 'registered';
+
+-- Get student's GPA for semester
+SELECT AVG(gpa_points) as gpa FROM grades
+WHERE student_id = $1 
+  AND enrollment_period_id = $2;
+
+-- Get outstanding fees
+SELECT SUM(balance) as total_due FROM fee_invoices
+WHERE student_id = $1 
+  AND status IN ('pending', 'overdue', 'partial');
+```
+
+---
+
+## Data Security
+
+### Encryption Standards
+
+- **Sensitive Fields**: Payment gateway credentials encrypted at rest
+- **PII Fields**: Student phone, email, ID numbers
+- **Financial Fields**: Invoice amounts, payment amounts logged with audit trail
+- **Access Logs**: All user access tracked via audit_logs
+
+### GDPR & Compliance
+
+- Audit trail captures all access and modifications
+- Soft deletes recommended for students (status change instead of deletion)
+- Data retention policies per institution (configurable in settings)
+- Student right-to-be-forgotten: migrate student data to archive table first
+
+---
+
+**Document Version:** 2.0 (Phase 1-10 Complete)  
+**Last Updated:** March 15, 2026  
+**Status:** Ready for implementation  
+**Phases 1-4:** Foundation (Current 5-week sprint)  
+**Phases 5-10:** Institution modules (Post-foundation roadmap)

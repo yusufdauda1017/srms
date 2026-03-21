@@ -1,0 +1,48 @@
+// ========================
+// TENANT DATABASE SCHEMA TEMPLATE
+// ========================
+// This is a template for per-institution databases
+// Each institution gets their own database: gsu_db, fuk_db, atbu_db, etc.
+// Use this schema when initializing a new tenant database
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ========================
+// USERS (Institution-level)
+// ========================
+// Admin, Faculty, and Staff users for THIS institution
+// These are NOT global platform users
+model User {
+  id              String    @id @default(uuid())
+  email           String    @unique
+  password_hash   String    // bcrypt hash
+  first_name      String?
+  last_name       String?
+  role            String    // "admin", "faculty", "staff"
+  is_active       Boolean   @default(true)
+  last_login      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@map("users")
+  @@index([email])
+  @@index([role])
+  @@index([is_active])
+}
+
+// ========================
+// STUDENTS (Phase 5+)
+// ========================
+// Placeholder for future student management
+// Phases 5-10 will expand with full student/course/grade management
+
+// model Student {
+//   id                String    @id @default(uuid())
+//   enrollment_number String    @unique
+//   first_name        String
+//   last_name         String
+//   email             String    @unique
+//   // ... more fields
+// }

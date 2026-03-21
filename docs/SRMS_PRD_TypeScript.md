@@ -124,83 +124,102 @@ SRMS is a modern, cloud-native school records management system designed for edu
 
 ## System Architecture
 
-The SRMS platform consists of **two major portals**, both accessing a single centralized database to ensure seamless data transfer and consistency.
+### Multi-Tenant SaaS Infrastructure
 
-### Portal 1: Admission Application Portal
+SRMS is a **true multi-tenant SaaS system** designed to serve unlimited educational institutions on a single cloud deployment:
 
-**Subdomain Example**: `apply.institute.edu.ng`
+```
+One Application Code Base
+        ↓
+Wildcard DNS (*.yusrms.com) Routes All Subdomains
+        ↓
+Single NestJS Backend (Tenant Detection Middleware)
+        ↓
+    ┌───┴───┐
+    ▼       ▼
+Platform DB   Tenant DBs (1 per Institution)
+(Institutions    (Student Data)
+ & Billing)   gsu_db, fuk_db, atbu_db, etc.
+```
 
-**Purpose**: Handle new student admissions workflow
+**Key Concepts**:
+- **Platform Database** (`srms_platform`): Stores institution metadata, subscriptions, domain mappings
+- **Tenant Databases**: Each institution has its own isolated database containing all academic/financial data
+- **Tenant Detection**: Automatic identification of institution from request hostname (subdomain or custom domain)
+- **Complete Isolation**: GSU students can NEVER see FUK data, even though both use the same application
 
-**Key Features**:
-- Student registration and account creation
-- Online application form completion
-- Document upload (certificates, photos, identification)
-- Application form fee payment
-- Payment receipt generation
-- Application tracking and status monitoring
-- Unique Application Form Number assignment (e.g., `APP-2026-4F9X2K`)
-- Downloadable application verification documents
-
-**User Role**: Prospective Students (unauthenticated applicants)
-
-**Process Flow**:
-1. Prospective student creates account
-2. Student pays application form fee (various payment methods: bank transfer, card, online gateway)
-3. Student completes and submits application form
-4. System generates unique application form number
-5. Student downloads application and biodata forms for printing (if required)
-6. Admission Officer reviews and approves/rejects
-7. Approved student receives admission notification
-8. Student proceeds to main portal with credentials
+**Domain Formats Supported**:
+- **Subdomain**: `gsu.yusrms.com` → Gombe State University
+- **Custom Domain**: `portal.gsu.edu.ng` → Gombe State University (same tenant, different domain)
 
 ---
 
-### Portal 2: Main Student Portal / Academic System
+## Portal Architecture
 
-**Subdomain Example**: `portal.institute.edu.ng`
+The SRMS platform consists of **one integrated portal** accessing institution-specific databases with admin-driven student enrollment.
 
-**Purpose**: Central academic and administrative operations
+### Portal: Main Academic System
+
+**Subdomain Example**: `portal.institute.edu.ng` or custom domain like `students.gsu.edu.ng`
+
+**Purpose**: Central academic and administrative operations with admin-driven student enrollment
 
 **Key Features**:
-- Student course registration and enrollment
-- School fees and acceptance fee payments
-- Automatic registration number generation (e.g., `HIT/GMB/CS/2026/0145`)
-- Result viewing and transcript download
-- Academic records access
-- Course registration slips
-- Admission letter download
-- Class schedule and enrollment management
-- Automatic registration number assignment after school fee payment
+- **Admin-driven Student Management**: Administrators create student accounts and generate credentials
+- **Auto-generated Registration Numbers**: System generates unique registration numbers (e.g., `HIT/GMB/CS/2026/0145`)
+- **Student Course Registration & Enrollment**: Students register for available courses
+- **Financial Management**: Acceptance fees, school fees, and other charges
+- **Result Viewing & Transcript Download**: Access academic records and transcripts
+- **Admission/Enrollment Letters**: Auto-generated documents in PDF format
+- **Academic Records Access**: GPA/CGPA, course history, grades
+- **Course Registration Slips**: Semester-based course enrollment confirmation
+- **Class Schedule & Timetable**: View assigned courses and class times
 
-**User Roles**: Admitted Students, Lecturers, Academic Staff, Administrators
+**User Roles**: Students, Lecturers, Academic Staff, Administrators, Registrars, Finance Officers
 
 **Key Activities**:
-- Course registration per semester
-- Fee payment and receipt generation
-- Result processing and GPA/CGPA calculation
-- Academic session management (e.g., 2025/2026, 2026/2027)
-- Semester-based course enrollment
-- Automatic registration number generation
+- **Admin**: Student creation, bulk enrollment, programme/level assignment, user role management
+- **Student**: Course registration per semester, fee payment, transcript download, result viewing
+- **Lecturer**: Grade entry, course management, attendance tracking
+- **Finance**: Fee tracking, payment processing, invoice generation
+- **Registrar**: Academic records management, result compilation, transcript issuance
+- **Academic Session Management**: Manage years (e.g., 2025/2026) and semesters
+- **Course Management**: Course structure, prerequisites, capacity limits
 
 ---
 
-### Database Integration
+### Admin-Driven Student Enrollment Flow
 
-**Single Centralized Database**: Both portals connect to the same PostgreSQL database
+**Student Creation Process**:
+1. Administrator accesses Student Management console
+2. Admin clicks "Create New Student" or uploads CSV for bulk import
+3. Admin enters student information (name, email, phone, department, level, etc.)
+4. System auto-generates unique Registration Number
+5. System auto-generates temporary login credentials
+6. Student receives welcome email with credentials and registration number
+7. Student logs in and updates profile (optional)
+8. Admin enrolls student in courses/programme for academic session
+9. System generates admission/enrollment letters (PDF download)
+10. Student begins course registration and academic activities
 
-**Data Flow**:
-- Application Portal → Application data stored in `applications` table
-- Applicant approved → `students` table created
-- Student logs into Main Portal with registration number
-- All academic data (enrollments, grades, payments) stored in unified schema
-- Real-time data consistency across both portals
+**Database Integration**
+
+**Multi-Tenant Architecture**: Each institution has isolated PostgreSQL database
+
+**Data Organization**:
+- Platform Database → Institution metadata, subscriptions, domain mappings (on `srms_platform`)
+- Tenant Database → All institutional data (students, courses, grades, payments, etc.)
+- Tenant Detection → Request hostname routes to correct institution database
+- Real-time Consistency → All data immediately available across system
+- Complete Isolation → Students at one institution never see another institution's data
 
 **Benefits**:
-- ✅ Seamless transition from applicant to student
+- ✅ Simplified onboarding process (admin manages admissions)
+- ✅ Automated credential generation and delivery
+- ✅ Bulk student import capability
+- ✅ Complete data isolation between institutions
+- ✅ Scalable to unlimited institutions
 - ✅ No manual data re-entry
-- ✅ Admission data automatically available in academic system
-- ✅ Payment history accessible across portals
 - ✅ Complete audit trail for compliance
 
 ---
@@ -364,39 +383,11 @@ The SRMS platform implements **role-based access control (RBAC)** with 9 distinc
 - ✓ Generate revenue summaries
 - ✓ Export financial data
 - ✗ Modify grades or academic records
-- ✗ Approve admissions
 - ✗ Delete financial records
 
 ---
 
-### 5. Admission Officer
-**Authority Level**: Medium-High
-
-**Responsibilities**:
-- Review student applications
-- Verify submitted documents
-- Approve or reject applications
-- Communicate admission decisions
-- Manage admission lists
-- Generate admission notifications
-
-**Modules Accessible**: Applications, Admissions, Admission portal data
-
-**Key Permissions**:
-- ✓ View all applications
-- ✓ Approve/Reject applications
-- ✓ View uploaded documents
-- ✓ Verify applicant information
-- ✓ Generate admission letters
-- ✓ Generate admission lists
-- ✓ Send admission notifications
-- ✗ Modify student grades
-- ✗ Access financial transactions
-- ✗ Access academic records (until approvedy)
-
----
-
-### 6. Head of Department (HOD)
+### 5. Head of Department (HOD)
 **Authority Level**: Medium
 
 **Responsibilities**:
@@ -423,7 +414,7 @@ The SRMS platform implements **role-based access control (RBAC)** with 9 distinc
 
 ---
 
-### 7. Examination Officer
+### 6. Examination Officer
 **Authority Level**: Medium
 
 **Responsibilities**:
@@ -451,7 +442,7 @@ The SRMS platform implements **role-based access control (RBAC)** with 9 distinc
 
 ---
 
-### 8. Lecturer
+### 7. Lecturer
 **Authority Level**: Medium (Classroom Level)
 
 **Responsibilities**:
@@ -484,39 +475,41 @@ The SRMS platform implements **role-based access control (RBAC)** with 9 distinc
 
 ---
 
-### 9. Student
+### 8. Student
 **Authority Level**: Lowest (Personal Access Only)
 
 **Objectives**:
-- Apply for admission
+- Receive admission credentials from admin
+- Complete profile and password setup
 - Pay fees
 - Register courses
 - View academic records
 - Download documents
 - Track progress
 
-**Modules Accessible**: Application (if applicable), Course registration, Fees, Results, Profile
+**Modules Accessible**: Course registration, Fees, Results, Profile, Transcripts
 
 **Student Portal Activities**:
-1. **Admission Phase**: 
-   - Apply for admission (via Apply portal)
-   - Pay application form fee
-   - Upload documents
-   - Track application status
+1. **Account Onboarding Phase**: 
+   - Receive welcome email with registration number
+   - Log in with temporary credentials
+   - Change password (required)
+   - Complete profile information
 
-2. **Post-Admission Phase**:
-   - Pay acceptance fee
-   - Access main student portal
-   - Download admission letter
-   - Pay school fees
-   - Receive automatic registration number
-
-3. **Academic Phase**:
+2. **Course Registration Phase**:
+   - Pay school fees/acceptance fees
+   - View available courses for level
    - Register courses each semester
    - View course schedule
+   - Download course registration slip
+
+3. **Academic Phase**:
    - View grades and results
    - Download transcripts
-   - Download course registration slips
+   - View GPA/CGPA
+   - Download admission letter
+   - Monitor academic standing
+   - Submit assignments and participate in coursework
 
 **Key Permissions**:
 - ✓ View own profile
@@ -535,14 +528,13 @@ The SRMS platform implements **role-based access control (RBAC)** with 9 distinc
 
 ### Permissions Matrix
 
-| Role | Student Records | Grades | Admissions | Payments | Reports | System Settings |
+| Role | Student Records | Grades | Enrolment | Payments | Reports | System Settings |
 |------|-----------------|--------|-----------|----------|---------|-----------------|
 | Super Admin | Full | Full | Full | Full | Full | Full |
 | ICT Manager | Logs Only | No | No | Logs Only | Logs Only | Full |
-| Provost/Registrar | View All | View All | View | View | Full | No |
+| Provost/Registrar | View All | View All | Full | View | Full | No |
 | Accountant | Payment Only | No | No | Full | Full | No |
-| Admission Officer | View | No | Full | No | Admission Only | No |
-| HOD | Dept Only | View Dept | View | No | Dept Only | No |
+| HOD | Dept Only | View Dept | Dept Only | No | Dept Only | No |
 | Exam Officer | View All | Process/Verify | No | No | Results Only | No |
 | Lecturer | Own Courses | Add to Own | View | No | No | No |
 | Student | Own Only | View Own | Own | Own | Own Only | Own Profile |
@@ -653,178 +645,164 @@ The SRMS platform implements **role-based access control (RBAC)** with 9 distinc
 
 ### Student Admission Process (Detailed Workflow)
 
-The admission process spans two portals and multiple steps, from application through acceptance to main portal access.
+All students enter the system through admin-directed enrollment. The process is streamlined for institutional administration.
 
-#### **Phase 1: Application Portal Registration**
-**Where**: `apply.institute.edu.ng`  
-**Who**: Prospective Student (Unauthenticated)  
-**Duration**: Day 1
+#### **Phase 1: Student Creation by Admin**
+**Where**: Admin console in main portal (`portal.institute.edu.ng`)  
+**Who**: Institution Administrator  
+**Duration**: Minutes
 
 ```
-Step 1: Student visits admission portal
-  → Student clicks "Create Account" or "New Applicant"
+Step 1: Admin navigates to "Students" → "Create New Student"
   
-Step 2: Account Creation
-  Required information:
+Step 2: Enter Student Information
+  Required fields:
   - Full name
+  - Email address
   - Phone number
-  - Email address (optional but recommended)
-  - Password (min 8 characters)
-  
-Step 3: Email Verification
-  → System sends verification email
-  → Student clicks email link
-  → Account activated and ready for application
-  
-System Output: User account created with applicant status
-```
-
-#### **Phase 2: Application Form Fee Payment**
-**Duration**: Day 1-2
-
-```
-Step 1: Student logs into admission portal
-  → Credentials: Email/Phone + Password
-  
-Step 2: Dashboard shows notification
-  "Payment Required: Complete Application Form Fee"
-  
-Step 3: Payment Process
-  - Student selects payment method:
-    * Bank transfer
-    * Online payment gateway (credit/debit card)
-    * Mobile money / USSD
-  - System displays unique payment reference
-  - Student completes payment
-  - Payment processor notifies system
-  
-Step 4: Payment Verification
-  - System confirms payment receipt
-  - Unique payment receipt generated
-  
-System Output: 
-  - Payment receipt (downloadable PDF)
-  - Access granted to application form
-```
-
-#### **Phase 3: Application Form Completion**
-**Duration**: Day 2-7
-
-```
-Step 1: Student clicks "Fill Application Form"
-  
-Step 2: Personal Information Section
-  - Full name
-  - Gender (Male/Female/Other)
   - Date of birth
-  - State of origin
-  - Local government area
-  - Contact information (phone, email)
-  
-Step 3: Academic Background Section
-  - Previous school attended (name, location)
-  - Qualification (O'Level, WAEC, JAMB, etc.)
-  - Exam board
-  - Year taken
-  - Grade/Score
-  - Subject results
-  
-Step 4: Document Upload
-  Required documents:
-  - Passport photograph (JPG, PNG, <2MB)
-  - Certificate or exam results (PDF, <5MB)
-  - Identification document (PDF, <5MB)
-  - Optional: Previous transcript, references
-  
-Step 5: Form Submission
-  - System validates all fields
-  - Shows "Review & Submit" summary
-  - Student confirms accuracy
-  - Form submitted
-  
+  - Student ID (if exists) or leave blank for auto-generation
+  - Department/Faculty
+  - Academic Level (100, 200, 300, 400, etc.)
+  - Gender
+  - Marital status (optional)
+
+Step 3: System Auto-Generates
+  - Unique Registration Number (e.g., HIT/GMB/CS/2026/0145)
+  - Temporary password
+  - Creates student account
+
+Step 4: Send Welcome Email
+  - System auto-sends welcome email with:
+    * Registration number
+    * Temporary password
+    * Portal URL
+    * Instructions to change password on first login
+
 System Output: 
-  - Unique Application Form Number generated (e.g., APP-2026-4F9X2K)
-  - Confirmation email sent with form number
+  - Student account created and activated
+  - Welcome email sent to student
+  - Student appears in student roster
 ```
 
-#### **Phase 4: Downloadable Documents**
-**Immediate After Submission**
+#### **Alternative: Bulk Import Students**
+**When**: During semester setup or onboarding  
+**Who**: Institution Administrator  
+**Duration**: Minutes to hours depending on volume
 
 ```
-Student can download:
-1. Application Form (for printing if required)
-2. Biodata Form (for printing if required)
-3. Payment Receipt (PDF)
+Step 1: Admin clicks "Import Students" → "Upload CSV"
 
-Student can print and submit physical copies if institution requires hardcopy submission.
+Step 2: Choose or upload CSV file with columns:
+  - First Name
+  - Last Name
+  - Email
+  - Phone Number
+  - Date of Birth
+  - Department
+  - Level
+  - Gender
+
+Step 3: System Preview
+  - Shows number of students to import
+  - Validates data format
+  - Highlights any errors
+
+Step 4: Confirm & Import
+  - Admin clicks "Import All"
+  - System creates all accounts
+  - Sends bulk welcome emails
+  - Generates import report (success/failures)
 
 System Output:
-  - All documents in PDF format
-  - Watermarked with application form number
-  - Timestamped
+  - All students imported into system
+  - Each receives welcome email with credentials
+  - Admin gets summary report
+  - Students ready to log in
 ```
 
-#### **Phase 5: Admission Review (Admission Officer)**
-**Duration**: Day 8-20  
-**Who**: Admission Officer role
+---
+
+#### **Phase 2: Student Onboarding**
+**Where**: Main portal (`portal.institute.edu.ng`)  
+**Who**: Student  
+**Duration**: 5-10 minutes
 
 ```
-Step 1: Admission Officer logs in (staff portal)
-  → Views "Pending Applications" queue
-  
-Step 2: Review Application
-  - View all submitted information
-  - Review uploaded documents (view/download)
-  - Verify qualifications meet entry requirements
-  - Check document authenticity
-  
-Step 3: Decision
-  Possible actions:
-  - ✓ Approve (move to admitted status)
-  - ✗ Reject (with reason)
-  - ⏳ Pending (request more info from applicant)
-  
-Step 4: Notification
-  - System auto-generates decision letter
-  - Sends decision email to applicant
-  - Update application status in system
-  
-System Output:
-  - Application status changed (Pending → Approved/Rejected)
-  - Applicant notified via email
-```
-
-#### **Phase 6: Approved Applicant Transitions to Main Portal**
-**Duration**: Day 21+  
-**Who**: Approved Applicant (now becoming Student)
-
-```
-Step 1: Student receives "Admission Approved" email
+Step 1: Student receives welcome email
   Email contains:
-  - Admission letter
-  - Next steps
-  - Main portal access instructions
-  - Temporary credentials for main portal
+  - Registration number
+  - Temporary password
+  - Portal URL
+  - Login instructions
+
+Step 2: Student logs in for first time
+  Credentials: Email + Temporary password
+
+Step 3: Required - Change Password
+  - System prompts for password change (if temporary)
+  - Student enters new password (min 8 chars, complexity requirements)
+  - Confirm new password
+
+Step 4: Complete Profile (Optional)
+  - Emergency contact name & phone
+  - Residential address
+  - Next of kin details
+  - Preferred communication method
   
-Step 2: Student logs into Main Portal
-  URL: portal.institute.edu.ng
-  Credentials: Application Form Number + Default PIN
+Step 5: Onboarding Complete
+  - Student now has full access to portal
+  - Can view enrolled courses
+  - Can download admission/enrollment documents
+
+System Output:
+  - Student account fully activated
+  - Profile setup complete
+  - Student ready for course registration
+```
+
+---
+
+#### **Phase 3: Enrollment in Programme & Courses**
+**Where**: Main portal  
+**Who**: Student (course selection) / Admin (initial assignment)  
+**Duration**: Varies per semester
+
+```
+Step 1: Admin assigns student to programme
+  - Select student(s)
+  - Choose programme
+  - Choose academic level
+  - Choose academic year & semester
   
-Step 3: First Login - Profile Completion
-  - Change default PIN to permanent password
-  - Complete remaining profile information:
-    * Emergency contact name & phone
-    * Residential address
-    * Next of kin details
-  - Accept terms and conditions
-  
-Step 4: Download Admission Letter
-  - Student can immediately download official admission letter
-  - Can print and submit to relevant authorities
+Step 2: System auto-generates documents
+  - Admission letter (PDF)
+  - Enrollment confirmation (PDF)
+  - Course list for level
+  - Both downloadable from student dashboard
+
+Step 3: Student views available courses
+  - Dashboard shows "Your Programme: [Programme Name]"
+  - Shows "Available Courses" for current level
+  - Lists prerequisites (if any)
+  - Shows course meeting times
+
+Step 4: Student enrolls in courses
+  - Click course → "Enroll"
+  - System validates prerequisites
+  - Course added to student schedule
+  - Enrollment confirmation displayed
+
+Step 5: Fees must be paid before course enrollment
+  - If school fees not paid: enrollment disabled
+  - Payment gateway enables to accept fees
+  - After payment receipt confirmed, student can register courses
   
 System Output:
-  - Student profile fully created
-  - Student ready for payment phase
+  - Student enrolled in selected courses
+  - Course schedule generated
+  - Payment obligations recorded
+  - Student ready to attend classes
 ```
 
 ---
@@ -1273,7 +1251,7 @@ Collection by Month:
 | Student enrolls in course | ≤ 5 clicks | 4 clicks |
 | Student pays invoice | ≤ 4 clicks | 3 clicks |
 | Lecturer enters 100 grades | ≤ 50 clicks | Spreadsheet upload |
-| Coordinator approves applicant | ≤ 3 clicks | 2 clicks |
+| Admin creates new student | ≤ 3 clicks | 2 clicks |
 | Finance views revenue report | ≤ 2 clicks | 1 click |
 
 ---

@@ -7,51 +7,196 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+  url      = env("PLATFORM_DATABASE_URL")
 }
 
-// Example models - will be expanded based on documentation
+// ========================
+// PLATFORM SCHEMA
+// ========================
+// This schema is for the PLATFORM database (shared across all tenants)
+// Each institution has its OWN separate database for student/course data
+
+// ========================
+// INSTITUTIONS
+// ========================
+// Core institution record - one for each school/university
 model Institution {
-  id                    BigInt    @id @default(autoincrement())
-  uuid                  String    @unique @default(uuid())
-  name                  String    @db.VarChar(200)
-  code                  String    @unique @db.VarChar(50)
-  student_portal_domain String?   @unique @db.VarChar(255)
-  staff_portal_domain   String?   @unique @db.VarChar(255)
-  country               String    @default("Nigeria") @db.VarChar(100)
-  city                  String?   @db.VarChar(100)
-  address               String?
-  contact_email         String?   @db.VarChar(255)
-  contact_phone         String?   @db.VarChar(20)
-  website               String?   @db.VarChar(255)
-  logo_url              String?
-  timezone              String    @default("Africa/Lagos") @db.VarChar(50)
-  settings              Json      @default("{}")
-  status                String    @default("active") @db.VarChar(50)
-  created_at            DateTime  @default(now())
-  updated_at            DateTime  @updatedAt
+  id                      String                @id @default(uuid())
+  name                    String                @unique
+  subdomain               String                @unique // e.g., "gsu", "fuk", "atbu"
+  slug                    String                @unique
+  description             String?
+  logo_url                String?
+  color_primary           String?               // Primary brand color (hex)
+  color_secondary         String?               // DEPRECATED - Secondary brand color (kept for backward compatibility)
+  website_url             String?
+  email                   String                @unique
+  phone                   String?
+  country                 String?
+  state                   String?
+  city                    String?
+  address                 String?               // Street address
+  institution_type        String?               // e.g., "University", "College", "School"
+  established_year        Int?
+  subscription_id         String?
+  subscription            Subscription?         @relation("InstitutionSubscription", fields: [subscription_id], references: [id])
+  subscription_start_date DateTime?
+  subscription_end_date   DateTime?
+  subscription_status     String                @default("active") // "active", "suspended", "expired"
+  // Database connection details for this tenant
+  tenant_db_host          String                @default("postgres")
+  tenant_db_port          Int                   @default(5432)
+  tenant_db_name          String                @unique // e.g., "gsu_db"
+  tenant_db_user          String                @default("postgres")
+  tenant_db_password      String                @default("postgres")
+  is_active               Boolean               @default(true)
+  created_at              DateTime              @default(now())
+  updated_at              DateTime              @updatedAt
+  domains                 Domain[]              @relation("InstitutionDomains")
+  platform_users          PlatformUser[]        @relation("InstitutionUsers")
+  institution_admins      InstitutionAdmin[]    @relation("InstitutionAdmins")
+  settings                InstitutionSettings?  @relation("InstitutionSettings")
 
-  @@index([code])
-  @@index([uuid])
-  @@index([student_portal_domain])
-  @@index([staff_portal_domain])
+  @@map("institutions")
+  @@index([subdomain])
+  @@index([name])
+  @@index([is_active])
 }
 
-model User {
-  id          BigInt   @id @default(autoincrement())
-  uuid        String   @unique @default(uuid())
-  email       String   @unique
-  password    String
-  first_name  String
-  last_name   String
-  phone       String?
-  is_active   Boolean  @default(true)
-  created_at  DateTime @default(now())
-  updated_at  DateTime @updatedAt
+// ========================
+// CUSTOM DOMAINS
+// ========================
+// Map custom domains to institutions
+// E.g., portal.gsu.edu.ng → Gombe State University
+model Domain {
+  id              String      @id @default(uuid())
+  domain          String      @unique // e.g., "portal.gsu.edu.ng"
+  institution_id  String
+  institution     Institution @relation("InstitutionDomains", fields: [institution_id], references: [id], onDelete: Cascade)
+  is_verified     Boolean     @default(false)
+  verified_at     DateTime?
+  created_at      DateTime    @default(now())
+  updated_at      DateTime    @updatedAt
 
+  @@map("domains")
+  @@index([domain])
+  @@index([institution_id])
+}
+
+// ========================
+// INSTITUTION ADMINS (Lightweight Reference)
+// ========================
+// Reference table for global queries of all institution admins
+// Full user records stored in tenant DBs
+model InstitutionAdmin {
+  id                String      @id @default(uuid())
+  institution_id    String
+  institution       Institution @relation("InstitutionAdmins", fields: [institution_id], references: [id], onDelete: Cascade)
+  email             String      @unique
+  password_hash     String      // bcrypt hash
+  first_name        String?
+  last_name         String?
+  role              String      // "admin", "faculty", "staff" (institution-level roles)
+  is_active         Boolean     @default(true)
+  tenant_db_name    String?     // Reference to which tenant DB this user exists in
+  created_at        DateTime    @default(now())
+  updated_at        DateTime    @updatedAt
+
+  @@map("institution_admins")
+  @@index([institution_id])
   @@index([email])
-  @@index([uuid])
+  @@index([role])
+  @@unique([institution_id, email])
 }
 
-// Add more models as per documentation
-// Student, Admission, Course, Grade, Payment, etc.
+// ========================
+// SUBSCRIPTIONS / BILLING
+// ========================
+// Subscription plans for institutions
+model Subscription {
+  id                String        @id @default(uuid())
+  plan_name         String        // "free", "standard", "professional", "enterprise"
+  max_users         Int           // Maximum platform users allowed
+  max_students      Int           // Maximum students per tenant
+  max_courses       Int           // Maximum courses per tenant
+  max_storage_gb    Int           // Maximum storage in GB
+  monthly_price     Float         @default(0)
+  annual_price      Float         @default(0)
+  is_active         Boolean       @default(true)
+  features          Json          @default("{}") // JSON array of included features
+  institutions      Institution[] @relation("InstitutionSubscription")
+  created_at        DateTime      @default(now())
+  updated_at        DateTime      @updatedAt
+
+  @@map("subscriptions")
+  @@index([plan_name])
+}
+
+// ========================
+// PLATFORM USERS (Admin/Superadmin)
+// ========================
+// These are platform-level admin users who can manage institutions
+// NOT the students/staff in individual institutions
+model PlatformUser {
+  id              String      @id @default(uuid())
+  email           String      @unique
+  password_hash   String      // bcrypt hash
+  first_name      String?
+  last_name       String?
+  role            String      @default("admin") // "superadmin", "admin", "support"
+  institution_id  String?
+  institution     Institution? @relation("InstitutionUsers", fields: [institution_id], references: [id], onDelete: SetNull)
+  is_active       Boolean     @default(true)
+  last_login      DateTime?
+  created_at      DateTime    @default(now())
+  updated_at      DateTime    @updatedAt
+
+  @@map("platform_users")
+  @@index([email])
+  @@index([role])
+  @@index([institution_id])
+  @@index([is_active])
+}
+
+// ========================
+// INSTITUTION SETTINGS
+// ========================
+// Per-institution configuration
+model InstitutionSettings {
+  id                String      @id @default(uuid())
+  institution_id    String      @unique
+  institution       Institution @relation("InstitutionSettings", fields: [institution_id], references: [id], onDelete: Cascade)
+  academic_session  String      @default("2024/2025") // Current academic session
+  theme_color       String      @default("#3b82f6")
+  logo_url          String?
+  favicon_url       String?
+  enable_api        Boolean     @default(true)
+  api_rate_limit    Int         @default(1000) // Requests per hour
+  backup_frequency  String      @default("daily") // daily, weekly, monthly
+  timezone          String      @default("UTC")
+  created_at        DateTime    @default(now())
+  updated_at        DateTime    @updatedAt
+
+  @@map("institution_settings")
+}
+
+// ========================
+// AUDIT LOG
+// ========================
+// Track all platform-level changes
+model AuditLog {
+  id              String   @id @default(uuid())
+  user_id         String?
+  action          String   // "create", "update", "delete", "login"
+  entity_type     String   // "institution", "user", "domain"
+  entity_id       String
+  changes         Json     @default("{}") // What changed
+  ip_address      String?
+  user_agent      String?
+  created_at      DateTime @default(now())
+
+  @@map("audit_logs")
+  @@index([user_id])
+  @@index([entity_type])
+  @@index([created_at])
+}

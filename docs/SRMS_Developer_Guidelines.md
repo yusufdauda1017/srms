@@ -1,42 +1,602 @@
 # SRMS Developer Guidelines
 
-> **Coding Standards, Architecture Patterns, and Best Practices**  
-> **School Records Management System (NestJS + React + TypeScript)**
+> **Multi-Tenant Architecture Development Guide**  
+> **School Records Management System (SaaS Platform)**  
+> **Express.js + React + TypeScript + PostgreSQL + Redis**
 
 ---
 
 ## 1. Introduction
 
-This document outlines the technical standards, coding practices, and architectural guidelines for the SRMS development team. All developers must follow these guidelines to ensure code quality, maintainability, and consistency across the project.
+This guide covers **multi-tenant development standards** for SRMS.
 
-**Target Audience**: Backend engineers, frontend engineers, DevOps engineers  
-**Last Updated**: March 13, 2026
+We are building the **Shopify of school management systems** — one application that securely serves unlimited institutions.
+
+**Target Audience**: All developers  
+**Last Updated**: March 15, 2026
 
 ---
 
-## 2. Project Structure
+## 2. Multi-Tenant Architecture At a Glance
 
-### Backend Directory Layout (NestJS)
+### The Architecture
+
+```
+User Request to gsu.yusrms.com/api/students
+                    │
+                    ▼
+         Tenant Detection Middleware
+         Extract subdomain: "gsu"
+                    │
+                    ▼
+         Redis Cache Lookup
+         tenant:gsu → {database: gsu_db}
+                    │
+                    ▼
+         Use gsu_db for ALL subsequent queries
+                    │
+                    ▼
+         Query returns ONLY GSU students
+```
+
+### Why This Matters
+
+One small mistake = **data leak between institutions**.
+
+Examples of mistakes:
+- ❌ Forgetting to add `WHERE tenant_id = ?`
+- ❌ Querying wrong database
+- ❌ Mixing platform DB with tenant DB
+- ❌ Not validating tenant ownership before access
+
+**Your job**: Prevent these mistakes.
+
+---
+
+## 3. The Golden Rule
+
+**NEVER query without tenant context.**
+
+Every single database access must include:
+
+```typescript
+// ❌ WRONG - Could expose data from ALL institutions
+async getStudents() {
+  return db.query("SELECT * FROM students");
+}
+
+// ✅ CORRECT - Only returns tenant's students
+async getStudents(tenantId: string) {
+  return db.query(
+    "SELECT * FROM students WHERE tenant_id = ?",
+    [tenantId]
+  );
+}
+```
+
+**In Express routes**:
+
+```typescript
+// ✅ CORRECT - Tenant already validated by middleware
+router.get('/students', (req, res) => {
+  const students = await db.query(
+    "SELECT * FROM students WHERE tenant_id = ?",
+    [req.tenant.id]  // ← From middleware
+  );
+  res.json(students);
+});
+```
+
+---
+
+## 4. Request Flow (What Happens)
+
+When a request comes in:
+
+**Local Development Example** (using `gsu.localhost:3000`):
+```
+Step 1: Browser sends request to gsu.localhost:3000
+Step 2: Hosts file resolves localhost to 127.0.0.1
+Step 3: Express receives request with Host: gsu.localhost
+Step 4: Tenant Detection Middleware runs
+        - Extracts "gsu" from Host header
+        - Checks Redis cache: tenant:gsu
+        - If not found: queries platform DB
+        - Sets req.tenant = {id: 1, database: gsu_db}
+Step 5: Your route handler receives request WITH req.tenant
+Step 6: You query gsu_db using req.tenant.id
+Step 7: Response is guaranteed GSU-only
+```
+
+**Production Example** (using `gsu.yusrms.com`):
+```
+Same flow, request comes with Host: gsu.yusrms.com
+Rest is identical
+```
+
+---
+
+## 5. Project Structure
+
+**Multi-tenant files marked with ⭐**:
+
+```
+backend/
+├── src/
+│   ├── common/
+│   │   └── middleware/
+│   │       └── tenant.middleware.ts ⭐ (Detects tenant)
+│   │
+│   ├── services/
+│   │   ├── tenant.service.ts ⭐ (Tenant lookup + caching)
+│   │   ├── redis.service.ts ⭐ (Redis operations)
+│   │   └── database.service.ts ⭐ (Connection pooling)
+│   │
+│   ├── modules/
+│   │   └── [future modules]
+│   │
+│   └── app.ts (Express app entry)
+│
+├── prisma/
+│   └── platform/
+│       └── schema.prisma ⭐ (Platform database schema)
+│
+├── Dockerfile
+└── package.json
+
+frontend/
+├── src/
+│   ├── pages/ (Institution pages - come later)
+│   ├── admin/ (Platform admin panel)
+│   └── services/
+│       └── api.ts (Tenant-aware API client)
+├── Dockerfile
+└── package.json
+```
+
+---
+
+## 6. Coding Standards
+
+### TypeScript
+
+```typescript
+// ⭐ REQUIRED: Define types with tenant context
+interface TenantRequest extends Request {
+  tenant: {
+    id: string;
+    name: string;
+    database_name: string;
+    platform_subdomain: string;
+  };
+}
+
+// ⭐ REQUIRED: Type all service methods with tenant parameter
+class StudentService {
+  async getStudents(tenantId: string): Promise<Student[]> {
+    // ... implementation
+  }
+}
+```
+
+### Express Routes
+
+```typescript
+// ✅ GOOD
+router.get('/students', (req: TenantRequest, res) => {
+  // req.tenant is guaranteed to exist (verified by middleware)
+  const students = await this.studentService.getStudents(req.tenant.id);
+  res.json(students);
+});
+
+// ❌ BAD
+router.get('/students', (req, res) => {
+  const students = await db.query("SELECT * FROM students");
+  // ^ Missing tenant filter! Data leak risk!
+});
+```
+
+### Database Queries
+
+```typescript
+// ✅ GOOD - Uses parameterized queries + tenant filter
+const students = await db.query(
+  "SELECT * FROM students WHERE tenant_id = ? AND status = ?",
+  [req.tenant.id, 'active']
+);
+
+// ❌ BAD - Could be SQL injection + missing tenant filter
+const students = await db.query(
+  `SELECT * FROM students WHERE status = '${req.body.status}'`
+);
+
+// ❌ BAD - Missing tenant filter
+const students = await db.query(
+  "SELECT * FROM students WHERE status = ?",
+  [req.body.status]
+);
+```
+
+---
+
+## 7. Multi-Tenant Checklist
+
+Before committing code, verify:
+
+### Route Level
+- [ ] Route has tenant middleware applied
+- [ ] Never forget: `(req: TenantRequest, res)`
+- [ ] All database queries use `req.tenant.id`
+
+### Service Level
+- [ ] All methods accept `tenantId` parameter
+- [ ] All database queries filter by `tenant_id`
+- [ ] No cross-tenant queries possible
+
+### Database Level
+- [ ] Every table has `tenant_id` column (if institution-specific)
+- [ ] Indexes on `tenant_id` for performance
+- [ ] Never query without `WHERE tenant_id = ?`
+
+### Security
+- [ ] Validate user belongs to tenant before access
+- [ ] Check JWT token is valid for that tenant
+- [ ] Log all data access and modifications
+- [ ] Test for cross-tenant access vulnerability
+
+```typescript
+// Example: Security check before accessing student
+router.get('/students/:id', async (req: TenantRequest, res) => {
+  const student = await db.query(
+    "SELECT * FROM students WHERE id = ? AND tenant_id = ?",
+    [req.params.id, req.tenant.id]
+  );
+  
+  if (!student) {
+    return res.status(404).json({ error: "Student not found" });
+    // Or access denied for security
+  }
+  
+  res.json(student);
+});
+```
+
+---
+
+## 8. Common Mistakes
+
+### Mistake 1: Using Prisma without tenant filter
+```typescript
+// ❌ WRONG - Ignores tenant_id
+const students = await prisma.students.findMany();
+
+// ✅ CORRECT - Filters by tenant
+const students = await prisma.students.findMany({
+  where: { tenant_id: req.tenant.id }
+});
+```
+
+### Mistake 2: Forgetting tenant context in service
+```typescript
+// ❌ WRONG - Service doesn't know which tenant
+class StudentService {
+  async getAll() {
+    return db.query("SELECT * FROM students");
+  }
+}
+
+// ✅ CORRECT - Service receives tenant context
+class StudentService {
+  async getAll(tenantId: string) {
+    return db.query(
+      "SELECT * FROM students WHERE tenant_id = ?",
+      [tenantId]
+    );
+  }
+}
+```
+
+### Mistake 3: Not validating JWT token belongs to institution
+```typescript
+// ❌ WRONG - Token could be from different tenant
+const decoded = jwt.verify(token, secret);
+const user = await db.query("SELECT * FROM users WHERE id = ?", [decoded.id]);
+
+// ✅ CORRECT - Verify user belongs to this tenant
+const decoded = jwt.verify(token, secret);
+const user = await db.query(
+  "SELECT * FROM users WHERE id = ? AND tenant_id = ?",
+  [decoded.id, req.tenant.id]
+);
+
+if (!user) {
+  return res.status(401).json({ error: "Unauthorized" });
+}
+```
+
+---
+
+## 9. Testing Multi-Tenant Code
+
+### Test Isolation Between Tenants
+```typescript
+test('should NOT allow access to other tenant data', async () => {
+  // Create 2 test tenants
+  const tenant1 = await createTestTenant('gsu');
+  const tenant2 = await createTestTenant('fuk');
+  
+  // Login as tenant1 user
+  const token1 = await login('gsu_user@gsu.edu.ng');
+  
+  // Try accessing tenant2 data
+  const res = await request(app)
+    .get('/api/students')
+    .set('Host', 'fuk.yusrms.com')
+    .set('Authorization', `Bearer ${token1}`);
+  
+  // Should fail
+  expect(res.status).toBe(401);  // Unauthorized
+});
+```
+
+### Test Tenant Detection
+```typescript
+test('should detect tenant from subdomain', async () => {
+  const res = await request(app)
+    .get('/api/tenants/current')
+    .set('Host', 'gsu.yusrms.com');
+  
+  expect(res.body.name).toBe('Gombe State University');
+  expect(res.body.database_name).toBe('gsu_db');
+});
+
+test('should detect tenant from custom domain', async () => {
+  const res = await request(app)
+    .get('/api/tenants/current')
+    .set('Host', 'portal.gsu.edu.ng');
+  
+  expect(res.body.name).toBe('Gombe State University');
+});
+```
+
+---
+
+## 10. Redis Caching Best Practices
+
+### Cache Keys Pattern
+```typescript
+// ✅ GOOD - Clear, namespaced keys
+redis.set('tenant:gsu.yusrms.com', {...})
+redis.set('tenant:portal.gsu.edu.ng', {...})
+redis.set('user:123:tenant:1', {...})
+
+// ❌ BAD - Ambiguous keys
+redis.set('gsu', {...})
+redis.set('user123', {...})
+```
+
+### Cache Invalidation
+```typescript
+// When institution is updated, invalidate cache
+async function updateInstitution(id: string, data: any) {
+  await db.update(id, data);
+  
+  // Invalidate all cache references
+  await redis.del(`tenant:${data.platform_subdomain}`);
+  if (data.custom_domain) {
+    await redis.del(`tenant:${data.custom_domain}`);
+  }
+}
+```
+
+---
+
+## 11. Environment Variables
+
+Required for multi-tenant setup:
+
+```bash
+# Platform (Master) Database
+PLATFORM_DB_HOST=localhost
+PLATFORM_DB_PORT=5432
+PLATFORM_DB_NAME=srms_platform
+PLATFORM_DB_USER=postgres
+PLATFORM_DB_PASSWORD=password
+
+# Default Tenant Database (for testing)
+TENANT_DB_HOST=localhost
+TENANT_DB_PORT=5432
+TENANT_DB_USER=postgres
+TENANT_DB_PASSWORD=password
+
+# Redis
+REDIS_HOST=localhost
+REDIS_PORT=6379
+REDIS_TTL=3600
+
+# JWT
+JWT_SECRET=your_secret_key
+JWT_EXPIRY=24h
+
+# Application
+NODE_ENV=development
+PORT=3000
+```
+
+---
+
+## 12. Deployment
+
+### Docker Multi-Stage Build
+```dockerfile
+# Stage 1: Build
+FROM node:20 AS builder
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+
+# Stage 2: Runtime
+FROM node:20-slim
+WORKDIR /app
+COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/package.json ./
+EXPOSE 3000
+CMD ["npm", "start"]
+```
+
+### Database Migration Strategy
+```bash
+# 1. Migrate platform database
+npm run migrate:platform
+
+# 2. Migrate all tenant databases
+npm run migrate:tenants
+```
+
+---
+
+## 13. Monitoring & Debugging
+
+### Log Tenant Context
+```typescript
+logger.info('Processing request', {
+  tenant_id: req.tenant.id,
+  tenant_name: req.tenant.name,
+  user_id: req.user?.id,
+  path: req.path,
+  method: req.method,
+  ip: req.ip,
+});
+```
+
+### Monitor Cache Hits
+```typescript
+// Track cache efficiency
+metrics.recordCacheHit(key, true);
+metrics.recordCacheHit(key, false);
+
+// Check cache hit rate in dashboard
+console.log('Cache hit rate:', metrics.getCacheHitRate()); // Should be > 95%
+```
+
+---
+
+## 14. Git Workflow
+
+### Branch Naming
+```
+feature/tenant-isolation       → Multi-tenant features
+feature/cache-optimization     → Performance features
+fix/data-leak-prevention       → Security fixes
+```
+
+### Commit Messages
+```
+✅ GOOD
+"feat: add tenant context validation middleware"
+"fix: ensure all student queries filter by tenant_id"
+
+❌ BAD
+"fix bug"
+"update code"
+```
+
+---
+
+## 15. Code Review Checklist
+
+Reviewers: Check for multi-tenant safety.
+
+- [ ] All routes have tenant middleware?
+- [ ] All DB queries have `WHERE tenant_id = ?`?
+- [ ] Service methods accept `tenantId` parameter?
+- [ ] No hard-coded institution IDs?
+- [ ] JWT validation includes tenant check?
+- [ ] Tests verify cross-tenant isolation?
+- [ ] Audit logs created for sensitive operations?
+- [ ] Request validation (no SQL injection)?
+
+---
+
+## 16. Troubleshooting
+
+### "Institution not found" Error
+```
+Check:
+1. Is DNS wildcard record configured? (* → your IP)
+2. Is request Host header correct?
+3. Is institution in platform DB?
+4. Is Redis cache stale? (Clear: redis-cli FLUSHALL)
+```
+
+### "Unauthorized" on Valid Token
+```
+Check:
+1. Is user's tenant_id in JWT?
+2. Does request Host match user's tenant?
+3. Is JWT secret correct?
+4. Has token expired?
+```
+
+### Slow Requests
+```
+Check:
+1. Is Redis running? (Cache should hit > 95%)
+2. Are indexes created on tenant_id?
+3. Are connection pools reusing connections?
+4. Any N+1 queries in code?
+```
+
+---
+
+## 17. Resources
+
+- [README.md](../README.md) - Architecture overview
+- [SRMS_Database_Schema.md](SRMS_Database_Schema.md) - Database design
+- [SRMS_Implementation_Plan.md](SRMS_Implementation_Plan.md) - Development
+ roadmap
+async getStudents(@Req() req: Request) {
+  const tenantDb = getTenantPrismaClient(req.tenant.database_url);
+  return tenantDb.students.findMany();  // Only THIS tenant's data
+}
+```
+
+---
+
+## 3. Project Structure
+
+### Backend Directory Layout (NestJS + Multi-Tenant)
 
 ```
 backend/
 ├── src/
 │   ├── config/              # Configuration modules
-│   │   ├── database.config.ts
+│   │   ├── database.config.ts       # Platform + Tenant DB config
+│   │   ├── redis.config.ts          # Cache configuration
 │   │   ├── app.config.ts
 │   │   └── mail.config.ts
 │   ├── constants/           # Application constants
 │   │   ├── roles.ts
 │   │   ├── http-status.ts
 │   │   └── messages.ts
-│   ├── database/
-│   │   ├── migrations/      # Prisma migrations
-│   │   ├── seeders/         # Data seeders
-│   │   └── prisma.service.ts
+│   ├── database/            # Database services (IMPORTANT FOR MULTI-TENANCY)
+│   │   ├── platform.prisma.service.ts    # Platform DB client
+│   │   ├── tenant.prisma.service.ts      # Dynamic tenant DB client
+│   │   └── database.service.ts           # Connection pool management
 │   ├── common/              # Common resources (decorators, guards, interceptors)
 │   │   ├── decorators/
+│   │   │   └── tenant.decorator.ts       # @Tenant() to inject req.tenant
 │   │   ├── guards/
+│   │   │   ├── auth.guard.ts             # JWT verification
+│   │   │   └── tenant.guard.ts           # Verify req.tenant exists
 │   │   ├── interceptors/
+│   │   │   ├── tenant.interceptor.ts     # Tenant detection from hostname
+│   │   │   └── logging.interceptor.ts
+│   │   ├── middleware/
+│   │   │   └── tenant.middleware.ts      # Extract tenant from Host header
 │   │   ├── filters/
 │   │   └── pipes/
 │   ├── modules/             # Feature modules (NestJS modules)
@@ -47,37 +607,63 @@ backend/
 │   │   │   ├── dto/
 │   │   │   ├── strategies/  # JWT, Local, etc.
 │   │   │   └── test/
-│   │   ├── students/
+│   │   ├── platform-admin/  # ⭐ MULTI-TENANT: Admin for creating institutions
+│   │   │   ├── institutions/
+│   │   │   ├── subscriptions/
+│   │   │   └── domains/
+│   │   ├── students/        # ⭐ MULTI-TENANT: Uses tenant DB
 │   │   │   ├── students.controller.ts
 │   │   │   ├── students.service.ts
 │   │   │   ├── students.module.ts
-│   │   │   ├── dto/
-│   │   │   └── test/
-│   │   ├── admissions/
-│   │   ├── courses/
-│   │   ├── grades/
-│   │   ├── billing/
-│   │   ├── practicum/
+│   │   │   └── dto/
+│   │   ├── courses/         # ⭐ MULTI-TENANT: Uses tenant DB
+│   │   ├── grades/          # ⭐ MULTI-TENANT: Uses tenant DB
+│   │   ├── billing/         # ⭐ MULTI-TENANT: Uses tenant DB
+│   │   ├── practicum/       # ⭐ MULTI-TENANT: Uses tenant DB
 │   │   └── [other-modules]/
-│   ├── shared/              # Shared utilities
-│   │   ├── services/
-│   │   └── utils/
+│   ├── services/            # Shared services
+│   │   ├── tenant.service.ts        # Tenant lookup + caching
+│   │   ├── redis.service.ts         # Redis client
+│   │   └── notification.service.ts
 │   ├── types/               # Global TypeScript types
 │   │   ├── index.ts
-│   │   └── express.d.ts
+│   │   ├── express.d.ts             # ⭐ req.tenant, req.user types
+│   │   └── tenant.ts
 │   └── main.ts             # Application entry point
+├── prisma/
+│   ├── platform/                    # ⭐ MULTI-TENANT: Platform database schema
+│   │   ├── schema.prisma            # institutions, subscriptions, domains
+│   │   ├── migrations/
+│   │   └── generated/
+│   ├── tenant/                      # ⭐ MULTI-TENANT: Tenant database schema (template)
+│   │   ├── schema.prisma            # Academic tables (no institution_id)
+│   │   ├── migrations/
+│   │   └── generated/
+│   └── migrations/                  # Old migrations (keep for reference)
+├── scripts/
+│   ├── init-databases.sql           # ⭐ MULTI-TENANT: Create platform db only
+│   └── seed-data.ts
 ├── test/
 │   ├── unit/
 │   ├── integration/
 │   └── fixtures/
-├── prisma/
-│   └── schema.prisma        # Database schema (Prisma)
 ├── .env.example
 ├── package.json
 ├── tsconfig.json
 ├── jest.config.js
 └── README.md
 ```
+
+**⭐ Multi-Tenant Components**:
+- `common/middleware/tenant.middleware.ts` - Detects tenant from hostname
+- `common/guards/tenant.guard.ts` - Ensures req.tenant exists
+- `services/tenant.service.ts` - Tenant lookup and caching
+- `services/redis.service.ts` - Cache layer
+- `database/tenant.prisma.service.ts` - Dynamic database client
+- `prisma/platform/` - Platform database schema
+- `prisma/tenant/` - Tenant database schema template
+- `scripts/init-databases.sql` - Initialize platform DB only
+
 
 ### Frontend Directory Layout (React + Vite)
 
