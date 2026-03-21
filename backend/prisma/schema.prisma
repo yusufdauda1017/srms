@@ -49,6 +49,14 @@ model Institution {
   tenant_db_name          String                @unique // e.g., "gsu_db"
   tenant_db_user          String                @default("postgres")
   tenant_db_password      String                @default("postgres")
+  
+  // Custom domain support
+  custom_domain           String?               @unique // e.g., "gsu.com"
+  
+  // Admission portal support
+  has_admission_module    Boolean               @default(false) // Toggle admission portal on/off
+  apply_domain            String?               @unique // e.g., "apply.gsu.com"
+  
   is_active               Boolean               @default(true)
   created_at              DateTime              @default(now())
   updated_at              DateTime              @updatedAt
@@ -56,6 +64,7 @@ model Institution {
   platform_users          PlatformUser[]        @relation("InstitutionUsers")
   institution_admins      InstitutionAdmin[]    @relation("InstitutionAdmins")
   settings                InstitutionSettings?  @relation("InstitutionSettings")
+  admission_settings      AdmissionSettings?    @relation("InstitutionAdmissionSettings")
 
   @@map("institutions")
   @@index([subdomain])
@@ -178,6 +187,28 @@ model InstitutionSettings {
   updated_at        DateTime    @updatedAt
 
   @@map("institution_settings")
+}
+
+// ========================
+// ADMISSION SETTINGS
+// ========================
+// Admission portal configuration per institution
+model AdmissionSettings {
+  id              String      @id @default(uuid())
+  institution_id  String      @unique
+  institution     Institution @relation("InstitutionAdmissionSettings", fields: [institution_id], references: [id], onDelete: Cascade)
+  
+  is_open         Boolean     @default(false) // Whether admissions are currently open
+  open_date       DateTime?   // When admissions open
+  close_date      DateTime?   // When admissions close
+  application_fee Decimal     @default(0) // Application fee amount
+  
+  created_at      DateTime    @default(now())
+  updated_at      DateTime    @updatedAt
+
+  @@map("admission_settings")
+  @@index([institution_id])
+  @@index([is_open])
 }
 
 // ========================

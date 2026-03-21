@@ -354,3 +354,16 @@ The plan is solid, low-risk, and will make your codebase professional-grade.
 Would you like me to:
 - ✅ Execute the full refactoring now? OR
 - ❓ Go phase by phase with explanations?
+
+
+
+
+so but i have the questuons before proceed 
+1. you know i have  2 options in creating institutions
+(a) used customs domain.
+(b) used the subdomain
+so i hopr you design it based on like that with options 
+2. i have my folder modules which include everything regarding servie, middleware and route but in backend src folder i saw the folders of them.
+3. in my db i saw domain table which is like 
+domains                 Domain[]              @relation("InstitutionDomains")
+is refreced to customs domain but you have to check it so that we will not confused so that if its customs domain so you should delete it and leave the new one

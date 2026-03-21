@@ -15,6 +15,9 @@ export interface TenantContext {
   db_password: string;
   is_active: boolean;
   created_at: Date;
+  custom_domain?: string;
+  apply_domain?: string;
+  has_admission_module?: boolean;
 }
 
 /**
@@ -160,6 +163,78 @@ class TenantContextService {
   }
 
   /**
+   * Detect portal type from domain and tenant context
+   * 
+   * Patterns:
+   * - apply.gsu.localhost → "apply"
+   * - apply.gsu.com → "apply" (if institution has apply_domain=apply.gsu.com)
+   * - gsu.localhost → "admin"
+   * - gsu.com → "admin"
+   * - X-Portal header override (dev only)
+   * 
+   * @param domain - The domain being accessed
+   * @param tenant - Optional tenant context (passed if already resolved)
+   * @returns "admin" or "apply"
+   */
+  async detectPortalType(domain: string, tenant?: TenantContext): Promise<"admin" | "apply"> {
+    // Allow X-Portal header to override (localhost dev only)
+    // This would be passed separately via middleware
+    
+    // Pattern 1: apply.subdomain.localhost → always apply portal
+    if (domain.startsWith("apply.") && domain.includes(".localhost")) {
+      return "apply";
+    }
+
+    // Pattern 2: Check if domain matches tenant's apply_domain
+    if (tenant && tenant.apply_domain && domain === tenant.apply_domain) {
+      return "apply";
+    }
+
+    // Pattern 3: Look up by apply_domain in database (if tenant not provided)
+    if (!tenant) {
+      try {
+        const applyDomainInst = await prisma.institution.findFirst({
+          where: {
+            apply_domain: domain,
+            is_active: true,
+          },
+        });
+        if (applyDomainInst) {
+          return "apply";
+        }
+      } catch (error) {
+        logger.warn(`Error checking apply_domain for ${domain}:`, error);
+      }
+    }
+
+    // Pattern 4: Default to admin portal
+    return "admin";
+  }
+
+  /**
+   * Find institution by apply domain
+   */
+  async findByApplyDomain(applyDomain: string): Promise<TenantContext | null> {
+    try {
+      const institution = await prisma.institution.findFirst({
+        where: {
+          apply_domain: applyDomain,
+          is_active: true,
+        },
+      });
+
+      if (!institution) {
+        return null;
+      }
+
+      return this.institutionToContext(institution);
+    } catch (error) {
+      logger.error(`Error finding tenant by apply_domain ${applyDomain}:`, error);
+      return null;
+    }
+  }
+
+  /**
    * Convert Institution record to TenantContext
    */
   private institutionToContext(institution: Institution): TenantContext {
@@ -175,6 +250,9 @@ class TenantContextService {
       db_password: institution.tenant_db_password,
       is_active: institution.is_active,
       created_at: institution.created_at,
+      custom_domain: institution.custom_domain || undefined,
+      apply_domain: institution.apply_domain || undefined,
+      has_admission_module: institution.has_admission_module,
     };
   }
 

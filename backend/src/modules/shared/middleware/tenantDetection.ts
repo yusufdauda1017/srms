@@ -6,10 +6,15 @@ import { logger } from "@utils/logger";
  * Tenant Detection Middleware
  *
  * Extracts tenant from Host header and injects into request context
+ * Also detects portal type (admin vs apply)
  *
  * Supports:
- * - Subdomain: gsu.localhost, fuk.localhost
- * - Custom domains: portal.gsu.edu.ng, ssms.fuk.ng
+ * - Admin Portal (default):
+ *   - Subdomain: gsu.localhost, fuk.localhost
+ *   - Custom domains: portal.gsu.edu.ng, ssms.fuk.ng
+ * - Apply Portal:
+ *   - Apply subdomain: apply.gsu.localhost, apply.fuk.localhost
+ *   - Custom apply domain: apply.gsu.com, apply.fuk.ng
  * - Platform admin: admin.localhost
  */
 export const tenantDetectionMiddleware = async (
@@ -18,19 +23,22 @@ export const tenantDetectionMiddleware = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const host = req.headers.host || "";
+    let host = req.headers.host || "";
     const customSubdomain = req.headers["x-tenant-subdomain"] as string | undefined;
+    const portalOverride = req.headers["x-portal"] as string | undefined; // Dev override
     const adminPortal = req.headers["x-admin-portal"] as string | undefined;
     
     logger.debug(`Tenant Detection: ${req.method} ${req.path} from host: ${host}, custom-subdomain: ${customSubdomain}, admin-portal: ${adminPortal}`);
 
     // Extract domain without port
     let domain = host.split(":")[0];
+    let portalType: "admin" | "apply" = "admin"; // Default to admin
 
     // Special handling for admin/platform routes
     if (domain.startsWith("admin.") || adminPortal === "true") {
       logger.debug("Platform admin access detected");
-      req.tenant = undefined; // Admin routes don't need tenant context
+      req.tenant = undefined;
+      req.portalType = "admin";
       return next();
     }
 
@@ -46,14 +54,49 @@ export const tenantDetectionMiddleware = async (
     if (req.path === "/api/institutions" && req.method === "GET") {
       logger.debug("Institutions list endpoint - skipping tenant detection");
       req.tenant = undefined;
+      req.portalType = "admin";
       return next();
     }
 
-    // Find tenant by domain
-    const tenant = await tenantContextService.findByDomain(domain);
+    // Pattern detection: Check if this is an apply portal request
+    // Patterns:
+    // 1. apply.gsu.localhost → apply portal for gsu
+    // 2. apply.gsu.com → apply portal (if it's a custom apply_domain)
+    let resolvedDomain = domain;
+    let isApplyPortal = false;
+
+    // Check for apply.subdomain pattern (apply.gsu.localhost)
+    if (domain.startsWith("apply.")) {
+      isApplyPortal = true;
+      // Extract actual subdomain: apply.gsu.localhost → gsu.localhost
+      const parts = domain.split(".");
+      if (parts[0] === "apply" && parts.length >= 3) {
+        // Remove 'apply' prefix: apply.gsu.localhost → gsu.localhost
+        resolvedDomain = parts.slice(1).join(".");
+        logger.debug(`Apply portal detected for subdomain: ${resolvedDomain}`);
+      }
+    }
+
+    // Find tenant by resolved domain
+    let tenant = await tenantContextService.findByDomain(resolvedDomain);
+
+    // If not found by regular domain and isApplyPortal, still apply the portal type
+    // If found as apply portal domain, detect portal type
+    if (!isApplyPortal && tenant) {
+      const detectedPortal = await tenantContextService.detectPortalType(domain, tenant);
+      portalType = detectedPortal;
+    } else if (isApplyPortal) {
+      portalType = "apply";
+    }
+
+    // Allow X-Portal header override for localhost dev (takes precedence)
+    if (portalOverride && domain.includes("localhost")) {
+      portalType = portalOverride as "admin" | "apply";
+      logger.debug(`Portal type overridden via X-Portal header: ${portalType}`);
+    }
 
     if (!tenant) {
-      logger.warn(`Tenant not found for domain: ${domain}`);
+      logger.warn(`Tenant not found for domain: ${domain} (resolved: ${resolvedDomain})`);
       // Only return error if this is an institutional route (not platform)
       if (!domain.includes("localhost") || !domain.startsWith("admin.")) {
         res.status(404).json({
@@ -64,6 +107,7 @@ export const tenantDetectionMiddleware = async (
         return;
       }
       req.tenant = undefined;
+      req.portalType = portalType;
       return next();
     }
 
@@ -76,10 +120,11 @@ export const tenantDetectionMiddleware = async (
       return;
     }
 
-    // Inject tenant context into request
+    // Inject tenant context and portal type into request
     req.tenant = tenant;
+    req.portalType = portalType;
     logger.debug(
-      `✓ Tenant detected: ${tenant.name} (${tenant.id}) for domain: ${domain}`
+      `✓ Tenant detected: ${tenant.name} (${tenant.id}) for domain: ${domain}, portal: ${portalType}`
     );
 
     next();
